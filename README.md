@@ -1,2 +1,12 @@
 # OOO-Pipelined-Processor
 A phase-by-phase project that works up to building an Out-Of-Order Pipelined processor in Verilog.
+
+## Phase 0:
+
+Commit number of latest commit
+
+Sriram Rajagopal: Synchronous FIFO + turning synchronous FIFO into circular buffer
+
+Jishan Kharbanda: Priority Encoder + testbench for priority encoder + used ChatGPT to generate testbenches for synchronous FIFO and circular buffer
+
+Pranav Kunnath: Pipeline Skid Buffer + testbench for pipeline skid buffer + report
