@@ -28,7 +28,7 @@ wire do_write = write_en && (!full || do_read);
 wire [ADDR_WIDTH - 1:0] wptr_next = do_write ? ((wptr == DEPTH-1) ? '0 : wptr + 1) : wptr;
 wire [ADDR_WIDTH - 1:0] rptr_next = do_read  ? ((rptr == DEPTH-1) ? '0 : rptr + 1) : rptr;
 
-wire [COUNT_WIDTH-1:0] count_next = count + (do_write ? 1 : 0) - (do_read ? 1 : 0);
+wire [COUNT_WIDTH-1:0] count_next = count + COUNT_WIDTH'(do_write) - COUNT_WIDTH'(do_read);
 
 wire full_next = (count_next == DEPTH);
 wire empty_next = (count_next == 0);
