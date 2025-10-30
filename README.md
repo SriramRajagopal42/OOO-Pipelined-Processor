@@ -3,7 +3,7 @@ A phase-by-phase project that works up to building an Out-Of-Order Pipelined pro
 
 ## Phase 0:
 
-Commit number of latest commit
+Commit number for Phase 0: 3baf516b7a614dc631be0001e9b58e57370bb4f1
 
 Sriram Rajagopal: Synchronous FIFO + turning synchronous FIFO into circular buffer
 
