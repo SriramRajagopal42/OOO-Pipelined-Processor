@@ -1,4 +1,3 @@
-// src/phase1_top.v
 module phase1_top #(
     parameter ICACHE_ADDR_WIDTH = 9,
     parameter DEC_CTRL_WIDTH    = 16,
@@ -8,7 +7,7 @@ module phase1_top #(
     input                  clk,
     input                  rst,
 
-    // Debug outputs (for LEDs/ILA/sim)
+    // Debug outputs
     output [31:0]          dbg_fetch_pc,
     output [31:0]          dbg_fetch_instr,
     output [31:0]          dbg_decode_pc,
@@ -17,7 +16,7 @@ module phase1_top #(
 );
 
     // ------------------------------------------------------------
-    // 1. i-Cache instance
+    // 1. i-Cache
     // ------------------------------------------------------------
 
     wire [ICACHE_ADDR_WIDTH-1:0] icache_addr;
