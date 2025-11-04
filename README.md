@@ -10,3 +10,6 @@ Sriram Rajagopal: Synchronous FIFO + turning synchronous FIFO into circular buff
 Jishan Kharbanda: Priority Encoder + testbench for priority encoder + used ChatGPT to generate testbenches for synchronous FIFO and circular buffer
 
 Pranav Kunnath: Pipeline Skid Buffer + testbench for pipeline skid buffer + report
+
+## Phase 1:
+
