@@ -1,0 +1,115 @@
+`ifndef DEFINES_VH
+`define DEFINES_VH
+
+// ------------------------------------------------------------
+// Global widths / basic parameters
+// ------------------------------------------------------------
+`define XLEN               32     // 32 b/c we're using RISCV-32I
+`define ICACHE_ADDR_WIDTH   9     // 2^9 = 512 words = 2 KB icache
+
+// ------------------------------------------------------------
+// RISC-V base opcodes (RV32I)
+// ------------------------------------------------------------
+`define OPCODE_OP          7'b0110011  // R-type ALU
+`define OPCODE_OP_IMM      7'b0010011  // I-type ALU (ADDI, ANDI, ...)
+`define OPCODE_LUI         7'b0110111
+`define OPCODE_AUIPC       7'b0010111
+`define OPCODE_JAL         7'b1101111
+`define OPCODE_JALR        7'b1100111
+`define OPCODE_BRANCH      7'b1100011
+`define OPCODE_LOAD        7'b0000011
+`define OPCODE_STORE       7'b0100011
+
+// ------------------------------------------------------------
+// funct3 values (from the ISA)
+// ------------------------------------------------------------
+
+// Branch funct3
+`define F3_BEQ   3'b000
+`define F3_BNE   3'b001
+`define F3_BLT   3'b100
+`define F3_BGE   3'b101
+`define F3_BLTU  3'b110
+`define F3_BGEU  3'b111
+
+// Load funct3
+`define F3_LB    3'b000
+`define F3_LH    3'b001
+`define F3_LW    3'b010
+`define F3_LBU   3'b100
+`define F3_LHU   3'b101
+
+// Store funct3
+`define F3_SB    3'b000
+`define F3_SH    3'b001
+`define F3_SW    3'b010
+
+// OP / OP-IMM ALU funct3
+`define F3_ADD_SUB 3'b000
+`define F3_SLL     3'b001
+`define F3_SLT     3'b010
+`define F3_SLTU    3'b011
+`define F3_XOR     3'b100
+`define F3_SRL_SRA 3'b101
+`define F3_OR      3'b110
+`define F3_AND     3'b111
+
+// funct7 variants for OP (R-type)
+`define F7_ADD_SRL 7'b0000000
+`define F7_SUB_SRA 7'b0100000
+
+// ------------------------------------------------------------
+// Immediate type encodings (for decode + imm gen)
+// ------------------------------------------------------------
+`define IMM_I      3'd0
+`define IMM_S      3'd1
+`define IMM_B      3'd2
+`define IMM_U      3'd3
+`define IMM_J      3'd4
+`define IMM_NONE   3'd7
+
+// ------------------------------------------------------------
+// Functional unit IDs (for decode control output)
+// ------------------------------------------------------------
+`define FU_NONE    3'd0
+`define FU_ALU     3'd1
+`define FU_BRANCH  3'd2
+`define FU_LS      3'd3   // load/store unit
+`define FU_JUMP    3'd4   // JAL / JALR, etc.
+
+// ------------------------------------------------------------
+// ALU operation encoding (4 bits, used inside ctrl bus)
+// ------------------------------------------------------------
+`define ALU_NOP    4'd0
+`define ALU_ADD    4'd1
+`define ALU_SUB    4'd2
+`define ALU_AND    4'd3
+`define ALU_OR     4'd4
+`define ALU_XOR    4'd5
+`define ALU_SLL    4'd6
+`define ALU_SRL    4'd7
+`define ALU_SRA    4'd8
+`define ALU_SLT    4'd9
+`define ALU_SLTU   4'd10
+`define ALU_COPY_A 4'd11   // pass-through (e.g., LUI/AUIPC)
+`define ALU_COPY_B 4'd12
+
+// ------------------------------------------------------------
+// Branch type encoding (for control)
+// ------------------------------------------------------------
+`define BR_NONE    3'd0
+`define BR_EQ      3'd1
+`define BR_NE      3'd2
+`define BR_LT      3'd3
+`define BR_GE      3'd4
+`define BR_LTU     3'd5
+`define BR_GEU     3'd6
+
+// ------------------------------------------------------------
+// Load/store size encoding (for control)
+// ------------------------------------------------------------
+`define LS_SIZE_BYTE  2'd0
+`define LS_SIZE_HALF  2'd1
+`define LS_SIZE_WORD  2'd2
+
+`endif // DEFINES_VH

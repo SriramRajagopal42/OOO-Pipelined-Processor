@@ -1,3 +1,5 @@
+`include "defines.vh"
+
 module phase1_top #(
     parameter ICACHE_ADDR_WIDTH = 9,
     parameter DEC_CTRL_WIDTH    = 16,

@@ -1,4 +1,5 @@
-// src/pipeline_buffer.v
+`include "defines.vh"
+
 module pipeline_buffer #(
     parameter integer WIDTH = 32,
     parameter integer DEPTH = 1

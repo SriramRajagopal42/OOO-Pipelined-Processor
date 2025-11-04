@@ -1,9 +1,8 @@
-// src/icache.v
-module icache #(
-    parameter ADDR_WIDTH = 9  // 2^9 = 512 words -> 2 KB
-)(
+`include "defines.vh"
+
+module icache (
     input                     clk,
-    input      [ADDR_WIDTH-1:0] addr,   // word address (PC[ADDR_WIDTH+1:2])
+    input      [`ICACHE_ADDR_WIDTH-1:0] addr,   // word address (PC[ADDR_WIDTH+1:2])
     output     [31:0]         instr     // 32-bit instruction
 );
 
@@ -12,7 +11,7 @@ module icache #(
 
     // Example skeleton (replace with IP instantiation in real design):
     /*
-    reg [31:0] mem [0:(1<<ADDR_WIDTH)-1];
+    reg [31:0] mem [0:(1<<`ICACHE_ADDR_WIDTH)-1];
 
     initial begin
         $readmemh("program.hex", mem);
