@@ -1,28 +1,33 @@
-`include "defines.vh"
-
-module icache (
-    input                     clk,
-    input      [`ICACHE_ADDR_WIDTH-1:0] addr,   // word address (PC[ADDR_WIDTH+1:2])
-    output     [31:0]         instr     // 32-bit instruction
+module icache #(
+    parameter integer ADDR_WIDTH    = 9,               
+    parameter         MEM_INIT_FILE = "program.hex",   
+    parameter         USE_INIT      = 1               
+)(
+    input                       clk,
+    input      [ADDR_WIDTH-1:0] addr,   
+    output     [31:0]           instr   
 );
+    localparam integer DEPTH = (1 << ADDR_WIDTH);
 
-    // For synthesis: instantiate BRAM IP here (blk_mem_gen, etc.)
-    // For simulation: you can use reg [31:0] mem[...] + $readmemh.
+    // Inferred ROM/BRAM
+    (* ram_style = "block", rom_style = "block" *)
+    reg [31:0] mem [0:DEPTH-1];
 
-    // Example skeleton (replace with IP instantiation in real design):
-    /*
-    reg [31:0] mem [0:(1<<`ICACHE_ADDR_WIDTH)-1];
+    generate
+        if (USE_INIT) begin : g_init
+            initial begin
+                if (MEM_INIT_FILE != "") begin
+                    $readmemh(MEM_INIT_FILE, mem);
+                end
+            end
+        end
+    endgenerate
 
-    initial begin
-        $readmemh("program.hex", mem);
-    end
-
-    reg [31:0] instr_reg;
-    assign instr = instr_reg;
+    // Synchronous read (1-cycle latency)
+    reg [31:0] instr_q;
+    assign instr = instr_q;
 
     always @(posedge clk) begin
-        instr_reg <= mem[addr];
+        instr_q <= mem[addr];
     end
-    */
-
 endmodule
