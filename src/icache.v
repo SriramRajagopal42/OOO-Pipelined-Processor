@@ -1,33 +1,43 @@
-module icache #(
-    parameter integer ADDR_WIDTH    = 9,               
-    parameter         MEM_INIT_FILE = "program.hex",   
-    parameter         USE_INIT      = 1               
-)(
-    input                       clk,
-    input      [ADDR_WIDTH-1:0] addr,   
-    output     [31:0]           instr   
+`include "defines.vh"
+
+module icache (
+    input                     clk,
+    input      [`ICACHE_ADDR_WIDTH-1:0] addr,   
+    output     [31:0]         instr     
 );
-    localparam integer DEPTH = (1 << ADDR_WIDTH);
 
-    // Inferred ROM/BRAM
-    (* ram_style = "block", rom_style = "block" *)
-    reg [31:0] mem [0:DEPTH-1];
+`ifdef SYNTHESIS
+    // =============================================================
+    // ** Synthesis version: Use Xilinx Block Memory Generator IP **
+    // =============================================================
 
-    generate
-        if (USE_INIT) begin : g_init
-            initial begin
-                if (MEM_INIT_FILE != "") begin
-                    $readmemh(MEM_INIT_FILE, mem);
-                end
-            end
-        end
-    endgenerate
+    icache_bram u_icache_bram (
+        .clka  (clk),
+        .ena   (1'b1),
+        .wea   (4'b0000),            
+        .addra (addr),
+        .dina  (32'b0),
+        .douta (instr)
+    );
 
-    // Synchronous read (1-cycle latency)
-    reg [31:0] instr_q;
-    assign instr = instr_q;
+`else
+    // =============================================================
+    // ** Simulation / fallback model **
+    // =============================================================
+
+    reg [31:0] mem [0:(1<<`ICACHE_ADDR_WIDTH)-1];
+
+    initial begin
+        $readmemh("program.hex", mem);
+    end
+
+    reg [31:0] instr_reg;
+    assign instr = instr_reg;
 
     always @(posedge clk) begin
-        instr_q <= mem[addr];
+        instr_reg <= mem[addr];
     end
+
+`endif
+
 endmodule
