@@ -44,34 +44,6 @@ module decode #(
     assign out_rs2 = rs2_idx;
     assign out_rd  = rd_idx;
 
-    // ------------------------------
-    // Control-word bit map (16 bits)
-    // ------------------------------
-    // [0]   REGWRITE
-    // [1]   MEMREAD
-    // [2]   MEMWRITE
-    // [3]   BRANCH
-    // [4]   JUMP
-    // [5]   ALUSRC_IMM   (1: use imm as srcB, 0: use rs2)
-    // [9:6] ALUOP[3:0]   (uses `ALU_*` macros)
-    // [11:10] MSIZE[1:0] (uses `LS_SIZE_*` for LD/ST sizes)
-    // [12]  LD_UNSIGNED  (for LBU/LHU)
-    // [13]  LUI          (datapath: result = imm_U)
-    // [14]  AUIPC        (unused here)
-    // [15]  reserved
-    localparam C_REGWRITE    = 0;
-    localparam C_MEMREAD     = 1;
-    localparam C_MEMWRITE    = 2;
-    localparam C_BRANCH      = 3;
-    localparam C_JUMP        = 4;
-    localparam C_ALUSRC_IMM  = 5;
-    localparam C_ALUOP_L     = 6;
-    localparam C_ALUOP_H     = 9;
-    localparam C_MSIZE_L     = 10;
-    localparam C_MSIZE_H     = 11;
-    localparam C_LD_UNSIGNED = 12;
-    localparam C_LUI         = 13;
-    localparam C_AUIPC       = 14;
 
     // ------------------------------
     // Control + immediates

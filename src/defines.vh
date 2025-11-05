@@ -112,4 +112,33 @@
 `define LS_SIZE_HALF  2'd1
 `define LS_SIZE_WORD  2'd2
 
+// ------------------------------
+// Control-word bit map (16 bits)
+// ------------------------------
+// [0]   REGWRITE
+// [1]   MEMREAD
+// [2]   MEMWRITE
+// [3]   BRANCH
+// [4]   JUMP
+// [5]   ALUSRC_IMM   (1: use imm as srcB, 0: use rs2)
+// [9:6] ALUOP[3:0]   (uses `ALU_*` macros)
+// [11:10] MSIZE[1:0] (uses `LS_SIZE_*` for LD/ST sizes)
+// [12]  LD_UNSIGNED  (for LBU/LHU)
+// [13]  LUI          (datapath: result = imm_U)
+// [14]  AUIPC        (unused here)
+// [15]  reserved
+`define C_REGWRITE    0;
+`define C_MEMREAD     1;
+`define C_MEMWRITE    2;
+`define C_BRANCH      3;
+`define C_JUMP        4;
+`define C_ALUSRC_IMM  5;
+`define C_ALUOP_L     6;
+`define C_ALUOP_H     9;
+`define C_MSIZE_L     10;
+`define C_MSIZE_H     11;
+`define C_LD_UNSIGNED 12;
+`define C_LUI         13;
+`define C_AUIPC       14;
+
 `endif // DEFINES_VH
