@@ -19,39 +19,35 @@ module fetch (
     // PC and request/response tracking
     // ------------------------------------------------------------
     reg [31:0] pc_r;                    // next PC to issue (increments by +4)
-    reg [31:0] issue_pc_r;              // PC associated with the in-flight icache read
-    reg        pend;                    // a read was issued last cycle; data returns now
+    reg [31:0] issue_pc_r;              // PC paired with the in-flight icache read
+    reg        pend;                    // 1 if a read was issued last cycle (data returns now)
 
-    // Registered icache address (drive port via assign to keep your port style)
+    // Registered i-cache address (word index)
     reg [`ICACHE_ADDR_WIDTH-1:0] icache_addr_r;
     assign icache_addr = icache_addr_r;
 
-    wire fire     = out_valid && out_ready;  
-    wire [31:0] pc_plus4 = pc_r + 32'd4;
-
-    // Convert byte PC -> word index for i-cache: PC[ICACHE_ADDR_WIDTH+1:2]
-    function [`ICACHE_ADDR_WIDTH-1:0] word_index(input [31:0] pc);
-        word_index = pc[`ICACHE_ADDR_WIDTH+1:2];
-    endfunction
+    // Handshake + next PC
+    wire fire       = out_valid && out_ready;     // downstream consumed our packet
+    wire [31:0] npc = pc_r + 32'd4;
 
     // ------------------------------------------------------------
-    // Seq logic
-    // Rules:
-    // 1) Only advance PC when (out_valid && out_ready).
-    // 2) I-cache is synchronous: issue addr in cycle N, data arrives in N+1.
-    // 3) If stalled (out_valid && !out_ready), hold outputs; don't issue new reads.
+    // Sequencing rules:
+    //  - Only advance PC when (out_valid && out_ready).
+    //  - I-cache is synchronous: addr at cycle N -> data at N+1.
+    //  - If stalled (out_valid && !out_ready), hold outputs and don't issue new reads.
+    //  - If idle (no valid & no pending), kick off first read.
     // ------------------------------------------------------------
     always @(posedge clk or posedge rst) begin
         if (rst) begin
-            pc_r          <= 32'h0000_0000;
-            issue_pc_r    <= 32'h0000_0000;
+            pc_r          <= 32'h0000_0000;                       // reset PC
+            issue_pc_r    <= 32'b0;
             icache_addr_r <= {`ICACHE_ADDR_WIDTH{1'b0}};
             out_valid     <= 1'b0;
             out_pc        <= 32'b0;
             out_instr     <= 32'b0;
             pend          <= 1'b0;
         end else begin
-            // Data return phase for the previously issued read
+            // Data return phase for previously issued read
             if (pend) begin
                 out_pc    <= issue_pc_r;
                 out_instr <= icache_instr;
@@ -59,21 +55,21 @@ module fetch (
                 pend      <= 1'b0;
             end
 
-            // If downstream consumed our packet, immediately issue next read for pc+4
+            // If packet was consumed, advance PC and immediately issue next read
             if (fire) begin
-                out_valid     <= 1'b0;               // current packet consumed
-                pc_r          <= pc_plus4;           // advance architectural PC
-                issue_pc_r    <= pc_plus4;           // tag next read with its PC
-                icache_addr_r <= word_index(pc_plus4);
-                pend          <= 1'b1;               // expect data next cycle
+                out_valid     <= 1'b0;                             // current packet consumed
+                pc_r          <= npc;                              // advance PC
+                issue_pc_r    <= npc;                              // tag read with its PC
+                icache_addr_r <= npc[`ICACHE_ADDR_WIDTH+1:2];      // word index
+                pend          <= 1'b1;                             // data next cycle
             end
-            // If idle (no valid output and nothing pending), kick off the very first read
+            // If idle, kick off the very first read
             else if (!out_valid && !pend) begin
                 issue_pc_r    <= pc_r;
-                icache_addr_r <= word_index(pc_r);
-                pend          <= 1'b1;               // data next cycle
+                icache_addr_r <= pc_r[`ICACHE_ADDR_WIDTH+1:2];     // word index
+                pend          <= 1'b1;                             // data next cycle
             end
-
+            // If out_valid && !out_ready: stall; hold out_* and do not issue a new read.
         end
     end
 
