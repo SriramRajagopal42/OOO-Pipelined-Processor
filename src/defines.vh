@@ -8,6 +8,15 @@
 `define ICACHE_ADDR_WIDTH   9     // 2^9 = 512 words = 2 KB icache
 
 // ------------------------------------------------------------
+// Rename / OOO parameters
+// ------------------------------------------------------------
+`define NUM_ARCH_REGS      32     // RV32I has 32 architectural registers
+`define NUM_PHYS_REGS      64     // Number of physical registers
+`define PHYS_REG_WIDTH      6     // log2(NUM_PHYS_REGS) = 6 bits
+`define ROB_SIZE           32     // Reorder Buffer size
+`define ROB_IDX_WIDTH       5     // log2(ROB_SIZE) = 5 bits
+
+// ------------------------------------------------------------
 // RISC-V base opcodes (RV32I)
 // ------------------------------------------------------------
 `define OPCODE_OP          7'b0110011  // R-type ALU
