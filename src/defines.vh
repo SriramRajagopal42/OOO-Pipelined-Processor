@@ -25,12 +25,7 @@
 // ------------------------------------------------------------
 
 // Branch funct3
-`define F3_BEQ   3'b000
 `define F3_BNE   3'b001
-`define F3_BLT   3'b100
-`define F3_BGE   3'b101
-`define F3_BLTU  3'b110
-`define F3_BGEU  3'b111
 
 // Load funct3
 `define F3_LB    3'b000
@@ -75,7 +70,7 @@
 `define FU_ALU     3'd1
 `define FU_BRANCH  3'd2
 `define FU_LS      3'd3   // load/store unit
-`define FU_JUMP    3'd4   // JAL / JALR, etc.
+`define FU_JUMP    3'd4   // JALR
 
 // ------------------------------------------------------------
 // ALU operation encoding (4 bits, used inside ctrl bus)

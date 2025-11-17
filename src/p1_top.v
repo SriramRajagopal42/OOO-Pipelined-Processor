@@ -24,9 +24,7 @@ module phase1_top #(
     wire [ICACHE_ADDR_WIDTH-1:0] icache_addr;
     wire [31:0]                  icache_instr;
 
-    icache #(
-        .ADDR_WIDTH(ICACHE_ADDR_WIDTH)
-    ) icache_inst (
+    icache icache_inst (
         .clk  (clk),
         .addr (icache_addr),
         .instr(icache_instr)
