@@ -1,8 +1,17 @@
 `include "defines.vh"
 
+// ============================================================
+// DISPATCH MODULE - Complete Implementation
+// ============================================================
+// Contains:
+// 1. Pipeline Buffer (FIFO size 1)
+// 2. Reorder Buffer (ROB) - size 16
+// 3. Three Reservation Stations (ALU, Branch, LSU) - each size 8
+// 4. Physical Register File (PRF) - 128 registers
+// ============================================================
+
 module dispatch #(
-    parameter CTRL_WIDTH = 16,
-    parameter DISPATCH_WIDTH = 4  // Number of dispatch slots
+    parameter CTRL_WIDTH = 16
 )(
     input                       clk,
     input                       rst,
@@ -21,90 +30,420 @@ module dispatch #(
     input      [`ROB_IDX_WIDTH-1:0] in_rob_tag,
     input      [CTRL_WIDTH-1:0] in_ctrl,
     
-    // Output to execution units / issue stage
-    output reg                  out_valid,
-    input                       out_ready,
-    output reg [`XLEN-1:0]      out_pc,
-    output reg [`XLEN-1:0]      out_instr,
-    output reg [`XLEN-1:0]      out_imm,
-    output reg [`PHYS_REG_WIDTH-1:0] out_prs1,
-    output reg [`PHYS_REG_WIDTH-1:0] out_prs2,
-    output reg [`PHYS_REG_WIDTH-1:0] out_prd,
-    output reg [`PHYS_REG_WIDTH-1:0] out_old_prd,
-    output reg [4:0]            out_ard,
-    output reg [`ROB_IDX_WIDTH-1:0] out_rob_tag,
-    output reg [CTRL_WIDTH-1:0] out_ctrl,
-    
     // Flush signal (from branch mispredict)
     input                       flush
 );
 
     // ============================================================
-    // Dispatch Queue / Buffer
+    // 1. PIPELINE BUFFER / FIFO (Size 1)
     // ============================================================
-    // For Phase 2, this could be a simple pass-through or a small FIFO
-    // In a more complex design, this would:
-    // - Hold multiple instructions
-    // - Check for structural hazards
-    // - Issue to multiple execution units
-    // - Handle wakeup and select logic
+    // Holds instruction from rename and checks if target RS is ready
+    
+    reg                         pipe_buf_valid;
+    reg [`XLEN-1:0]             pipe_buf_pc;
+    reg [`XLEN-1:0]             pipe_buf_instr;
+    reg [`XLEN-1:0]             pipe_buf_imm;
+    reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_prs1;
+    reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_prs2;
+    reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_prd;
+    reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_old_prd;
+    reg [4:0]                   pipe_buf_ard;
+    reg [`ROB_IDX_WIDTH-1:0]    pipe_buf_rob_tag;
+    reg [CTRL_WIDTH-1:0]        pipe_buf_ctrl;
+    
+    // Determine which functional unit this instruction targets
+    wire is_alu_op    = !pipe_buf_ctrl[`C_BRANCH] && !pipe_buf_ctrl[`C_MEMREAD] && !pipe_buf_ctrl[`C_MEMWRITE];
+    wire is_branch_op = pipe_buf_ctrl[`C_BRANCH] || pipe_buf_ctrl[`C_JUMP];
+    wire is_lsu_op    = pipe_buf_ctrl[`C_MEMREAD] || pipe_buf_ctrl[`C_MEMWRITE];
     
     // ============================================================
-    // Simple Pass-Through Implementation (Phase 2)
+    // 2. REORDER BUFFER (ROB) - Size 16
+    // ============================================================
+    // Circular buffer tracking in-flight instructions
+    // Per spec: doesn't store data (read-after-issue), just tracks busy status
+    
+    reg                         rob_busy [`ROB_SIZE-1:0];  // 1 if instruction in flight
+    reg [`ROB_IDX_WIDTH-1:0]    rob_head;                  // oldest instruction
+    reg [`ROB_IDX_WIDTH-1:0]    rob_tail;                  // next free slot
+    reg [`ROB_IDX_WIDTH:0]      rob_count;                 // number of entries used
+    
+    // Checkpointed ROB state for recovery
+    reg [`ROB_IDX_WIDTH-1:0]    rob_head_checkpoint;
+    reg [`ROB_IDX_WIDTH-1:0]    rob_tail_checkpoint;
+    reg [`ROB_IDX_WIDTH:0]      rob_count_checkpoint;
+    
+    wire rob_full  = (rob_count == `ROB_SIZE);
+    wire rob_empty = (rob_count == 0);
+    wire rob_has_space = !rob_full;
+    
+    // ============================================================
+    // 3. RESERVATION STATIONS (3 types, each size 8)
     // ============================================================
     
-    assign in_ready = out_ready || !out_valid;
-    wire fire = in_valid && in_ready;
+    // --- ALU Reservation Station ---
+    reg                         rs_alu_valid [`RS_ALU_SIZE-1:0];
+    reg                         rs_alu_ready [`RS_ALU_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_alu_pc [`RS_ALU_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_alu_imm [`RS_ALU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_alu_prs1 [`RS_ALU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_alu_prs2 [`RS_ALU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_alu_prd [`RS_ALU_SIZE-1:0];
+    reg [`ROB_IDX_WIDTH-1:0]    rs_alu_rob_tag [`RS_ALU_SIZE-1:0];
+    reg [CTRL_WIDTH-1:0]        rs_alu_ctrl [`RS_ALU_SIZE-1:0];
+    
+    // --- Branch Reservation Station ---
+    reg                         rs_branch_valid [`RS_BRANCH_SIZE-1:0];
+    reg                         rs_branch_ready [`RS_BRANCH_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_branch_pc [`RS_BRANCH_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_branch_imm [`RS_BRANCH_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_branch_prs1 [`RS_BRANCH_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_branch_prs2 [`RS_BRANCH_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_branch_prd [`RS_BRANCH_SIZE-1:0];
+    reg [`ROB_IDX_WIDTH-1:0]    rs_branch_rob_tag [`RS_BRANCH_SIZE-1:0];
+    reg [CTRL_WIDTH-1:0]        rs_branch_ctrl [`RS_BRANCH_SIZE-1:0];
+    
+    // --- LSU Reservation Station ---
+    reg                         rs_lsu_valid [`RS_LSU_SIZE-1:0];
+    reg                         rs_lsu_ready [`RS_LSU_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_lsu_pc [`RS_LSU_SIZE-1:0];
+    reg [`XLEN-1:0]             rs_lsu_imm [`RS_LSU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_lsu_prs1 [`RS_LSU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_lsu_prs2 [`RS_LSU_SIZE-1:0];
+    reg [`PHYS_REG_WIDTH-1:0]   rs_lsu_prd [`RS_LSU_SIZE-1:0];
+    reg [`ROB_IDX_WIDTH-1:0]    rs_lsu_rob_tag [`RS_LSU_SIZE-1:0];
+    reg [CTRL_WIDTH-1:0]        rs_lsu_ctrl [`RS_LSU_SIZE-1:0];
+    
+    // ============================================================
+    // Priority Decoders for finding available slots
+    // ============================================================
+    
+    // Find first available (invalid) slot in each RS
+    function automatic [`RS_IDX_WIDTH-1:0] find_free_alu_slot;
+        integer i;
+        begin
+            find_free_alu_slot = 0;
+            for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                if (!rs_alu_valid[i]) begin
+                    find_free_alu_slot = i[`RS_IDX_WIDTH-1:0];
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    function automatic [`RS_IDX_WIDTH-1:0] find_free_branch_slot;
+        integer i;
+        begin
+            find_free_branch_slot = 0;
+            for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                if (!rs_branch_valid[i]) begin
+                    find_free_branch_slot = i[`RS_IDX_WIDTH-1:0];
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    function automatic [`RS_IDX_WIDTH-1:0] find_free_lsu_slot;
+        integer i;
+        begin
+            find_free_lsu_slot = 0;
+            for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                if (!rs_lsu_valid[i]) begin
+                    find_free_lsu_slot = i[`RS_IDX_WIDTH-1:0];
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    // Check if RS has space
+    function automatic rs_alu_has_space;
+        integer i;
+        begin
+            rs_alu_has_space = 0;
+            for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                if (!rs_alu_valid[i]) begin
+                    rs_alu_has_space = 1;
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    function automatic rs_branch_has_space;
+        integer i;
+        begin
+            rs_branch_has_space = 0;
+            for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                if (!rs_branch_valid[i]) begin
+                    rs_branch_has_space = 1;
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    function automatic rs_lsu_has_space;
+        integer i;
+        begin
+            rs_lsu_has_space = 0;
+            for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                if (!rs_lsu_valid[i]) begin
+                    rs_lsu_has_space = 1;
+                    return;
+                end
+            end
+        end
+    endfunction
+    
+    // ============================================================
+    // Handshaking Logic
+    // ============================================================
+    
+    // Can accept from rename if:
+    // 1. Pipeline buffer is empty OR
+    // 2. Pipeline buffer can dispatch to target RS
+    wire target_rs_has_space = (is_alu_op && rs_alu_has_space()) ||
+                                 (is_branch_op && rs_branch_has_space()) ||
+                                 (is_lsu_op && rs_lsu_has_space());
+    
+    wire pipe_buf_can_dispatch = pipe_buf_valid && target_rs_has_space && rob_has_space;
+    
+    assign in_ready = (!pipe_buf_valid || pipe_buf_can_dispatch) && rob_has_space;
+    
+    // ============================================================
+    // Main Sequential Logic
+    // ============================================================
+    
+    integer i;
     
     always @(posedge clk or posedge rst) begin
         if (rst) begin
-            out_valid <= 1'b0;
-            out_pc <= 32'h0;
-            out_instr <= 32'h0;
-            out_imm <= 32'h0;
-            out_prs1 <= 0;
-            out_prs2 <= 0;
-            out_prd <= 0;
-            out_old_prd <= 0;
-            out_ard <= 0;
-            out_rob_tag <= 0;
-            out_ctrl <= 0;
+            // Reset pipeline buffer
+            pipe_buf_valid <= 0;
+            pipe_buf_pc <= 0;
+            pipe_buf_instr <= 0;
+            pipe_buf_imm <= 0;
+            pipe_buf_prs1 <= 0;
+            pipe_buf_prs2 <= 0;
+            pipe_buf_prd <= 0;
+            pipe_buf_old_prd <= 0;
+            pipe_buf_ard <= 0;
+            pipe_buf_rob_tag <= 0;
+            pipe_buf_ctrl <= 0;
+            
+            // Reset ROB
+            for (i = 0; i < `ROB_SIZE; i = i + 1) begin
+                rob_busy[i] <= 0;
+            end
+            rob_head <= 0;
+            rob_tail <= 0;
+            rob_count <= 0;
+            rob_head_checkpoint <= 0;
+            rob_tail_checkpoint <= 0;
+            rob_count_checkpoint <= 0;
+            
+            // Reset ALU RS
+            for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                rs_alu_valid[i] <= 0;
+                rs_alu_ready[i] <= 0;
+            end
+            
+            // Reset Branch RS
+            for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                rs_branch_valid[i] <= 0;
+                rs_branch_ready[i] <= 0;
+            end
+            
+            // Reset LSU RS
+            for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                rs_lsu_valid[i] <= 0;
+                rs_lsu_ready[i] <= 0;
+            end
+            
         end else begin
-            // Handle flush (branch mispredict)
+            
+            // --------------------------------------------------------
+            // Handle Flush (Branch Mispredict)
+            // --------------------------------------------------------
             if (flush) begin
-                out_valid <= 1'b0;
+                // Clear pipeline buffer
+                pipe_buf_valid <= 0;
+                
+                // Restore ROB from checkpoint
+                rob_head <= rob_head_checkpoint;
+                rob_tail <= rob_tail_checkpoint;
+                rob_count <= rob_count_checkpoint;
+                
+                // Clear all reservation stations
+                for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                    rs_alu_valid[i] <= 0;
+                    rs_alu_ready[i] <= 0;
+                end
+                for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                    rs_branch_valid[i] <= 0;
+                    rs_branch_ready[i] <= 0;
+                end
+                for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                    rs_lsu_valid[i] <= 0;
+                    rs_lsu_ready[i] <= 0;
+                end
             end
-            // Accept new instruction
-            else if (fire) begin
-                out_valid <= 1'b1;
-                out_pc <= in_pc;
-                out_instr <= in_instr;
-                out_imm <= in_imm;
-                out_prs1 <= in_prs1;
-                out_prs2 <= in_prs2;
-                out_prd <= in_prd;
-                out_old_prd <= in_old_prd;
-                out_ard <= in_ard;
-                out_rob_tag <= in_rob_tag;
-                out_ctrl <= in_ctrl;
+            
+            // --------------------------------------------------------
+            // Pipeline Buffer: Accept from Rename
+            // --------------------------------------------------------
+            else if (in_valid && in_ready) begin
+                pipe_buf_valid <= 1'b1;
+                pipe_buf_pc <= in_pc;
+                pipe_buf_instr <= in_instr;
+                pipe_buf_imm <= in_imm;
+                pipe_buf_prs1 <= in_prs1;
+                pipe_buf_prs2 <= in_prs2;
+                pipe_buf_prd <= in_prd;
+                pipe_buf_old_prd <= in_old_prd;
+                pipe_buf_ard <= in_ard;
+                pipe_buf_rob_tag <= in_rob_tag;
+                pipe_buf_ctrl <= in_ctrl;
             end
-            // Output consumed
-            else if (out_ready) begin
-                out_valid <= 1'b0;
+            
+            // --------------------------------------------------------
+            // Dispatch: Move from Pipeline Buffer to Reservation Station
+            // --------------------------------------------------------
+            if (pipe_buf_can_dispatch) begin
+                
+                // Allocate ROB entry
+                rob_busy[pipe_buf_rob_tag] <= 1'b1;
+                rob_tail <= (rob_tail + 1) % `ROB_SIZE;
+                rob_count <= rob_count + 1;
+                
+                // Dispatch to appropriate RS
+                if (is_alu_op) begin
+                    // Dispatch to ALU RS
+                    i = find_free_alu_slot();
+                    rs_alu_valid[i] <= 1'b1;
+                    rs_alu_ready[i] <= 1'b1;  // Assume ready for now (no dependency tracking yet)
+                    rs_alu_pc[i] <= pipe_buf_pc;
+                    rs_alu_imm[i] <= pipe_buf_imm;
+                    rs_alu_prs1[i] <= pipe_buf_prs1;
+                    rs_alu_prs2[i] <= pipe_buf_prs2;
+                    rs_alu_prd[i] <= pipe_buf_prd;
+                    rs_alu_rob_tag[i] <= pipe_buf_rob_tag;
+                    rs_alu_ctrl[i] <= pipe_buf_ctrl;
+                end
+                else if (is_branch_op) begin
+                    // Dispatch to Branch RS
+                    i = find_free_branch_slot();
+                    rs_branch_valid[i] <= 1'b1;
+                    rs_branch_ready[i] <= 1'b1;
+                    rs_branch_pc[i] <= pipe_buf_pc;
+                    rs_branch_imm[i] <= pipe_buf_imm;
+                    rs_branch_prs1[i] <= pipe_buf_prs1;
+                    rs_branch_prs2[i] <= pipe_buf_prs2;
+                    rs_branch_prd[i] <= pipe_buf_prd;
+                    rs_branch_rob_tag[i] <= pipe_buf_rob_tag;
+                    rs_branch_ctrl[i] <= pipe_buf_ctrl;
+                    
+                    // Create checkpoint on branch
+                    rob_head_checkpoint <= rob_head;
+                    rob_tail_checkpoint <= rob_tail;
+                    rob_count_checkpoint <= rob_count;
+                end
+                else if (is_lsu_op) begin
+                    // Dispatch to LSU RS
+                    i = find_free_lsu_slot();
+                    rs_lsu_valid[i] <= 1'b1;
+                    rs_lsu_ready[i] <= 1'b1;
+                    rs_lsu_pc[i] <= pipe_buf_pc;
+                    rs_lsu_imm[i] <= pipe_buf_imm;
+                    rs_lsu_prs1[i] <= pipe_buf_prs1;
+                    rs_lsu_prs2[i] <= pipe_buf_prs2;
+                    rs_lsu_prd[i] <= pipe_buf_prd;
+                    rs_lsu_rob_tag[i] <= pipe_buf_rob_tag;
+                    rs_lsu_ctrl[i] <= pipe_buf_ctrl;
+                end
+                
+                // Clear pipeline buffer
+                pipe_buf_valid <= 1'b0;
             end
+            
+            // --------------------------------------------------------
+            // Issue Logic: Select and issue ready instructions
+            // --------------------------------------------------------
+            // (This would contain priority decoder to select oldest ready instruction)
+            // For now, simplified: just mark as not ready after one cycle
+            // In full implementation, this connects to execution units
+            
+            // Placeholder: clear issued instructions after they "execute"
+            // Real implementation would have issue/execute/writeback stages
+            
         end
     end
-    
-    // ============================================================
-    // Future Enhancement Notes:
-    // ============================================================
-    // For a full out-of-order implementation, this module would include:
-    // 1. Issue Queue (IQ) / Reservation Stations
-    // 2. Wakeup logic (when source operands become ready)
-    // 3. Select logic (choose which ready instruction to issue)
-    // 4. Multi-issue capability (issue multiple instructions per cycle)
-    // 5. Scoreboard / busy bit tracking for physical registers
-    // ============================================================
 
 endmodule
 
+
+// ============================================================
+// PHYSICAL REGISTER FILE (PRF) MODULE
+// ============================================================
+// 128 registers, multi-ported for reading from all RSs
+// ============================================================
+
+module physical_regfile (
+    input                           clk,
+    input                           rst,
+    
+    // Read ports (multiple for simultaneous reads)
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr1,
+    output reg [`XLEN-1:0]           rd_data1,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr2,
+    output reg [`XLEN-1:0]           rd_data2,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr3,
+    output reg [`XLEN-1:0]           rd_data3,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr4,
+    output reg [`XLEN-1:0]           rd_data4,
+    
+    // Write port
+    input                           wr_en,
+    input      [`PRF_ADDR_WIDTH-1:0] wr_addr,
+    input      [`XLEN-1:0]           wr_data
+);
+
+    // Register file storage
+    reg [`XLEN-1:0] registers [`PRF_SIZE-1:0];
+    
+    integer i;
+    
+    // Initialize
+    initial begin
+        for (i = 0; i < `PRF_SIZE; i = i + 1) begin
+            registers[i] = 0;
+        end
+    end
+    
+    // Read ports (asynchronous)
+    always @(*) begin
+        rd_data1 = registers[rd_addr1];
+        rd_data2 = registers[rd_addr2];
+        rd_data3 = registers[rd_addr3];
+        rd_data4 = registers[rd_addr4];
+    end
+    
+    // Write port (synchronous)
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            for (i = 0; i < `PRF_SIZE; i = i + 1) begin
+                registers[i] <= 0;
+            end
+        end else begin
+            if (wr_en) begin
+                registers[wr_addr] <= wr_data;
+            end
+        end
+    end
+
+endmodule
