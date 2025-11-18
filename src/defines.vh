@@ -11,10 +11,20 @@
 // Rename / OOO parameters
 // ------------------------------------------------------------
 `define NUM_ARCH_REGS      32     // RV32I has 32 architectural registers
-`define NUM_PHYS_REGS      64     // Number of physical registers
+`define NUM_PHYS_REGS      64     // Number of physical registers (for rename)
 `define PHYS_REG_WIDTH      6     // log2(NUM_PHYS_REGS) = 6 bits
-`define ROB_SIZE           32     // Reorder Buffer size
-`define ROB_IDX_WIDTH       5     // log2(ROB_SIZE) = 5 bits
+`define ROB_SIZE           16     // Reorder Buffer size (per spec)
+`define ROB_IDX_WIDTH       4     // log2(ROB_SIZE) = 4 bits
+
+// ------------------------------------------------------------
+// Dispatch / Reservation Station parameters
+// ------------------------------------------------------------
+`define RS_ALU_SIZE         8     // ALU Reservation Station size
+`define RS_BRANCH_SIZE      8     // Branch Reservation Station size
+`define RS_LSU_SIZE         8     // Load/Store Unit Reservation Station size
+`define RS_IDX_WIDTH        3     // log2(8) = 3 bits
+`define PRF_SIZE          128     // Physical Register File size
+`define PRF_ADDR_WIDTH      7     // log2(128) = 7 bits
 
 // ------------------------------------------------------------
 // RISC-V base opcodes (RV32I)
