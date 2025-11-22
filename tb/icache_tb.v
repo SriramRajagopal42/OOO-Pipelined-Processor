@@ -46,6 +46,7 @@ initial begin
     $finish;
 end
 
+// Rudimentary fetch logic
 always @(posedge clk) begin
     // Increment pc
     if (en) begin
