@@ -33,7 +33,15 @@ initial begin
 
     rst = 0;
 
-    repeat (10) @(posedge clk); // Let run so all instructions can be fetched
+    repeat (2) @(posedge clk); // Run regularly
+
+    ready = 0; // Simulate backpressure
+
+    repeat (4) @(posedge clk); // Everything should stall
+
+    ready = 1; // Enabled again
+
+    repeat (6) @(posedge clk); // Let run so all instructions can be fetched
 
     // End sim
     $finish;

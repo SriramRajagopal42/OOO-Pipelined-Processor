@@ -2,7 +2,7 @@ module fetch (
     input clk,
     input rst,
     input ready,
-    output reg [31:0] instruction,
+    output wire [31:0] instruction, // wire b/c it is capturing the output from the icache module
     output reg [31:0] pc, // maps to old_old_pc from icache_tb
     output reg valid
 );
@@ -35,7 +35,7 @@ always @(posedge clk) begin
 
         pc <= new_pc;
 
-        valid <= (new_pc != 0); // Copy valid logic from icache_tb
+        valid <= (new_new_pc != 0); // Copy valid logic from icache_tb (with one cycle of delay b/c of nonblocking)
     end
 end
 
