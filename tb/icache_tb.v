@@ -43,7 +43,7 @@ always @(posedge clk) begin
 
     // Display info every cycle
     $display("Time %0t: PC issued at this cycle=0x%08h, Instr received at this cycle=0x%08h", $time, pc, instruction);
-    $display("Time %0t: PC issued two cycles ago=0x%08h, Instr received at this cycle=0x%08h", $time, pc, instruction);
+    $display("Time %0t: PC issued two cycles ago=0x%08h, Instr received at this cycle=0x%08h", $time, old_old_pc, instruction);
 end
 
 endmodule
