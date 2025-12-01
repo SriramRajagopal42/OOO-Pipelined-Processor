@@ -108,9 +108,13 @@ module dispatch #(
     // 2. REORDER BUFFER (ROB) - Size 16
     // ============================================================
     // Circular buffer tracking in-flight instructions
-    // Per spec: doesn't store data (read-after-issue), just tracks busy status
     
     reg                         rob_busy [`ROB_SIZE-1:0];  // 1 if instruction in flight
+    reg                         rob_complete [`ROB_SIZE-1:0]; // 1 if execution finished
+    reg [4:0]                   rob_ard [`ROB_SIZE-1:0];      // Arch destination reg
+    reg [`PHYS_REG_WIDTH-1:0]   rob_prd [`ROB_SIZE-1:0];      // Physical destination reg
+    reg [`PHYS_REG_WIDTH-1:0]   rob_old_prd [`ROB_SIZE-1:0];  // Old physical reg (to free)
+    
     reg [`ROB_IDX_WIDTH-1:0]    rob_head;                  // oldest instruction
     reg [`ROB_IDX_WIDTH-1:0]    rob_tail;                  // next free slot
     reg [`ROB_IDX_WIDTH:0]      rob_count;                 // number of entries used
@@ -123,6 +127,14 @@ module dispatch #(
     wire rob_full  = (rob_count == `ROB_SIZE);
     wire rob_empty = (rob_count == 0);
     wire rob_has_space = !rob_full;
+    
+    // ============================================================
+    // Commit Interface Outputs
+    // ============================================================
+    output reg                  commit_valid,
+    output reg [4:0]            commit_ard,
+    output reg [`PHYS_REG_WIDTH-1:0] commit_prd,
+    output reg [`PHYS_REG_WIDTH-1:0] commit_old_prd,
     
     // ============================================================
     // Physical Register Scoreboard (Busy Table)
@@ -294,6 +306,10 @@ module dispatch #(
             // Reset ROB
             for (i = 0; i < `ROB_SIZE; i = i + 1) begin
                 rob_busy[i] <= 0;
+                rob_complete[i] <= 0;
+                rob_ard[i] <= 0;
+                rob_prd[i] <= 0;
+                rob_old_prd[i] <= 0;
             end
             rob_head <= 0;
             rob_tail <= 0;
@@ -330,6 +346,12 @@ module dispatch #(
             alu_issue_valid <= 0;
             br_issue_valid <= 0;
             lsu_issue_valid <= 0;
+            
+            // Reset Commit Outputs
+            commit_valid <= 0;
+            commit_ard <= 0;
+            commit_prd <= 0;
+            commit_old_prd <= 0;
             
         end else begin
             
@@ -372,17 +394,43 @@ module dispatch #(
                 alu_issue_valid <= 0;
                 br_issue_valid <= 0;
                 lsu_issue_valid <= 0;
+                
+                // Clear Commit Outputs
+                commit_valid <= 0;
             end
             
             // --------------------------------------------------------
-            // Wakeup Logic (CDB Snooping)
+            // Wakeup Logic (CDB Snooping) & ROB Completion
             // --------------------------------------------------------
             // Update Busy Table
             if (wb_alu_valid && wb_alu_prd != 0) phys_reg_busy[wb_alu_prd] <= 0;
             if (wb_br_valid && wb_br_prd != 0)   phys_reg_busy[wb_br_prd] <= 0;
             if (wb_lsu_valid && wb_lsu_prd != 0) phys_reg_busy[wb_lsu_prd] <= 0;
             
-            // Update RS Operands
+            // Update ROB Complete Status
+            if (wb_alu_valid) begin
+                 for (i = 0; i < `ROB_SIZE; i = i + 1) begin
+                     if (rob_busy[i] && rob_prd[i] == wb_alu_prd) begin
+                         rob_complete[i] <= 1;
+                     end
+                 end
+            end
+            if (wb_br_valid) begin
+                 for (i = 0; i < `ROB_SIZE; i = i + 1) begin
+                     if (rob_busy[i] && rob_prd[i] == wb_br_prd) begin
+                         rob_complete[i] <= 1;
+                     end
+                end
+            end
+            if (wb_lsu_valid) begin
+                 for (i = 0; i < `ROB_SIZE; i = i + 1) begin
+                     if (rob_busy[i] && rob_prd[i] == wb_lsu_prd) begin
+                         rob_complete[i] <= 1;
+                     end
+                 end
+            end
+            
+            // Update RS Operands (Wakeup)
             for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
                 if (rs_alu_valid[i]) begin
                     if (!rs_alu_op1_ready[i]) begin
@@ -458,6 +506,11 @@ module dispatch #(
                 
                 // Allocate ROB entry
                 rob_busy[pipe_buf_rob_tag] <= 1'b1;
+                rob_complete[pipe_buf_rob_tag] <= 1'b0; // Not complete yet
+                rob_ard[pipe_buf_rob_tag] <= pipe_buf_ard;
+                rob_prd[pipe_buf_rob_tag] <= pipe_buf_prd;
+                rob_old_prd[pipe_buf_rob_tag] <= pipe_buf_old_prd;
+                
                 rob_tail <= (rob_tail + 1) % `ROB_SIZE;
                 rob_count <= rob_count + 1;
                 
@@ -544,6 +597,8 @@ module dispatch #(
             // --------------------------------------------------------
             if (!flush) begin
                 // --- ALU Issue ---
+                // Find first valid entry
+                // Note: We use a loop here, but in hardware this is a priority encoder
                 alu_issue_valid <= 0;
                 for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
                     if (rs_alu_valid[i] && rs_alu_op1_ready[i] && rs_alu_op2_ready[i] && !alu_issue_valid) begin
@@ -593,6 +648,25 @@ module dispatch #(
                         rs_lsu_valid[i] <= 0;
                     end
                 end
+            end
+            
+            // --------------------------------------------------------
+            // Commit Logic
+            // --------------------------------------------------------
+            // Check if ROB head is busy (valid) and complete
+            if (!flush && !rob_empty && rob_busy[rob_head] && rob_complete[rob_head]) begin
+                commit_valid <= 1'b1;
+                commit_ard <= rob_ard[rob_head];
+                commit_prd <= rob_prd[rob_head];
+                commit_old_prd <= rob_old_prd[rob_head];
+                
+                // Free ROB entry
+                rob_busy[rob_head] <= 0;
+                rob_complete[rob_head] <= 0;
+                rob_head <= (rob_head + 1) % `ROB_SIZE;
+                rob_count <= rob_count - 1;
+            end else begin
+                commit_valid <= 1'b0;
             end
         end
     end
@@ -673,66 +747,4 @@ module physical_regfile (
 endmodule
 
 
-// ============================================================
-// PHYSICAL REGISTER FILE (PRF) MODULE
-// ============================================================
-// 128 registers, multi-ported for reading from all RSs
-// ============================================================
 
-module physical_regfile (
-    input                           clk,
-    input                           rst,
-    
-    // Read ports (multiple for simultaneous reads)
-    input      [`PRF_ADDR_WIDTH-1:0] rd_addr1,
-    output reg [`XLEN-1:0]           rd_data1,
-    
-    input      [`PRF_ADDR_WIDTH-1:0] rd_addr2,
-    output reg [`XLEN-1:0]           rd_data2,
-    
-    input      [`PRF_ADDR_WIDTH-1:0] rd_addr3,
-    output reg [`XLEN-1:0]           rd_data3,
-    
-    input      [`PRF_ADDR_WIDTH-1:0] rd_addr4,
-    output reg [`XLEN-1:0]           rd_data4,
-    
-    // Write port
-    input                           wr_en,
-    input      [`PRF_ADDR_WIDTH-1:0] wr_addr,
-    input      [`XLEN-1:0]           wr_data
-);
-
-    // Register file storage
-    reg [`XLEN-1:0] registers [`PRF_SIZE-1:0];
-    
-    integer i;
-    
-    // Initialize
-    initial begin
-        for (i = 0; i < `PRF_SIZE; i = i + 1) begin
-            registers[i] = 0;
-        end
-    end
-    
-    // Read ports (asynchronous)
-    always @(*) begin
-        rd_data1 = registers[rd_addr1];
-        rd_data2 = registers[rd_addr2];
-        rd_data3 = registers[rd_addr3];
-        rd_data4 = registers[rd_addr4];
-    end
-    
-    // Write port (synchronous)
-    always @(posedge clk or posedge rst) begin
-        if (rst) begin
-            for (i = 0; i < `PRF_SIZE; i = i + 1) begin
-                registers[i] <= 0;
-            end
-        end else begin
-            if (wr_en) begin
-                registers[wr_addr] <= wr_data;
-            end
-        end
-    end
-
-endmodule

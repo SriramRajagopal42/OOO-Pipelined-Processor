@@ -115,6 +115,12 @@ module phase1_top #(
     wire checkpoint_restore;
     assign checkpoint_restore = flush_signal; // Simple mapping
     
+    // Commit Signals
+    wire commit_valid;
+    wire [4:0] commit_ard;
+    wire [`PHYS_REG_WIDTH-1:0] commit_prd;
+    wire [`PHYS_REG_WIDTH-1:0] commit_old_prd;
+    
     rename #(.CTRL_WIDTH(DEC_CTRL_WIDTH)) rename_inst (
         .clk(clk), .rst(rst),
         .in_valid(d2r_out_valid), .in_ready(d2r_out_ready),
@@ -125,10 +131,10 @@ module phase1_top #(
         .out_prs1(ren_out_prs1), .out_prs2(ren_out_prs2), .out_prd(ren_out_prd),
         .out_old_prd(ren_out_old_prd), .out_ard(ren_out_ard), .out_rob_tag(ren_out_rob_tag),
         .out_ctrl(ren_out_ctrl),
-        .commit_valid(1'b0), // Placeholder
-        .commit_ard(5'b0),
-        .commit_prd(6'b0),
-        .commit_old_prd(6'b0),
+        .commit_valid(commit_valid),
+        .commit_ard(commit_ard),
+        .commit_prd(commit_prd),
+        .commit_old_prd(commit_old_prd),
         .branch_mispredict(flush_signal),
         .checkpoint_restore(checkpoint_restore)
     );
@@ -168,6 +174,12 @@ module phase1_top #(
         .lsu_issue_valid(lsu_iss_valid), .lsu_issue_pc(lsu_iss_pc), .lsu_issue_imm(lsu_iss_imm),
         .lsu_issue_prs1(lsu_iss_prs1), .lsu_issue_prs2(lsu_iss_prs2), .lsu_issue_prd(lsu_iss_prd),
         .lsu_issue_rob_tag(lsu_iss_rob), .lsu_issue_ctrl(lsu_iss_ctrl),
+        
+        // Commit Outputs
+        .commit_valid(commit_valid),
+        .commit_ard(commit_ard),
+        .commit_prd(commit_prd),
+        .commit_old_prd(commit_old_prd),
         
         // Writeback / CDB Inputs
         .wb_alu_valid(alu_out_valid), .wb_alu_prd(alu_out_prd), .wb_alu_result(alu_out_result),
