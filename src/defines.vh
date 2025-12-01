@@ -141,18 +141,21 @@
 // [13]  LUI          (datapath: result = imm_U)
 // [14]  AUIPC        (unused here)
 // [15]  reserved
-`define C_REGWRITE    0;
-`define C_MEMREAD     1;
-`define C_MEMWRITE    2;
-`define C_BRANCH      3;
-`define C_JUMP        4;
-`define C_ALUSRC_IMM  5;
-`define C_ALUOP_L     6;
-`define C_ALUOP_H     9;
-`define C_MSIZE_L     10;
-`define C_MSIZE_H     11;
-`define C_LD_UNSIGNED 12;
-`define C_LUI         13;
-`define C_AUIPC       14;
+// [18:16] BR_TYPE[2:0] (uses `BR_*` macros)
+`define C_REGWRITE    0
+`define C_MEMREAD     1
+`define C_MEMWRITE    2
+`define C_BRANCH      3
+`define C_JUMP        4
+`define C_ALUSRC_IMM  5
+`define C_ALUOP_L     6
+`define C_ALUOP_H     9
+`define C_MSIZE_L     10
+`define C_MSIZE_H     11
+`define C_LD_UNSIGNED 12
+`define C_LUI         13
+`define C_AUIPC       14
+`define C_BR_TYPE_L   16
+`define C_BR_TYPE_H   18
 
 `endif // DEFINES_VH

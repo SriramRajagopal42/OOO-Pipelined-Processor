@@ -161,6 +161,16 @@ module decode #(
                 ctrl_reg[`C_BRANCH]               = 1'b1;
                 // ALU can do rs1 - rs2 if you compare via zero/nonzero:
                 ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_SUB;
+                
+                case (funct3)
+                    3'b000: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_EQ;
+                    3'b001: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_NE;
+                    3'b100: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_LT;
+                    3'b101: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_GE;
+                    3'b110: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_LTU;
+                    3'b111: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_GEU;
+                    default: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_NONE;
+                endcase
             end
 
             // ---------- JALR ----------

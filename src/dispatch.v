@@ -31,7 +31,41 @@ module dispatch #(
     input      [CTRL_WIDTH-1:0] in_ctrl,
     
     // Flush signal (from branch mispredict)
-    input                       flush
+    input                       flush,
+
+    // ============================================================
+    // Issue Interfaces (to Execute)
+    // ============================================================
+    
+    // ALU Issue
+    output reg                  alu_issue_valid,
+    output reg [`XLEN-1:0]      alu_issue_pc,
+    output reg [`XLEN-1:0]      alu_issue_imm,
+    output reg [`PHYS_REG_WIDTH-1:0] alu_issue_prs1,
+    output reg [`PHYS_REG_WIDTH-1:0] alu_issue_prs2,
+    output reg [`PHYS_REG_WIDTH-1:0] alu_issue_prd,
+    output reg [`ROB_IDX_WIDTH-1:0] alu_issue_rob_tag,
+    output reg [CTRL_WIDTH-1:0] alu_issue_ctrl,
+
+    // Branch Issue
+    output reg                  br_issue_valid,
+    output reg [`XLEN-1:0]      br_issue_pc,
+    output reg [`XLEN-1:0]      br_issue_imm,
+    output reg [`PHYS_REG_WIDTH-1:0] br_issue_prs1,
+    output reg [`PHYS_REG_WIDTH-1:0] br_issue_prs2,
+    output reg [`PHYS_REG_WIDTH-1:0] br_issue_prd,
+    output reg [`ROB_IDX_WIDTH-1:0] br_issue_rob_tag,
+    output reg [CTRL_WIDTH-1:0] br_issue_ctrl,
+
+    // LSU Issue
+    output reg                  lsu_issue_valid,
+    output reg [`XLEN-1:0]      lsu_issue_pc,
+    output reg [`XLEN-1:0]      lsu_issue_imm,
+    output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prs1,
+    output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prs2,
+    output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prd,
+    output reg [`ROB_IDX_WIDTH-1:0] lsu_issue_rob_tag,
+    output reg [CTRL_WIDTH-1:0] lsu_issue_ctrl
 );
 
     // ============================================================
@@ -262,6 +296,11 @@ module dispatch #(
                 rs_lsu_ready[i] <= 0;
             end
             
+            // Reset Issue Outputs
+            alu_issue_valid <= 0;
+            br_issue_valid <= 0;
+            lsu_issue_valid <= 0;
+            
         end else begin
             
             // --------------------------------------------------------
@@ -289,6 +328,11 @@ module dispatch #(
                     rs_lsu_valid[i] <= 0;
                     rs_lsu_ready[i] <= 0;
                 end
+                
+                // Clear Issue Outputs
+                alu_issue_valid <= 0;
+                br_issue_valid <= 0;
+                lsu_issue_valid <= 0;
             end
             
             // --------------------------------------------------------
@@ -311,7 +355,7 @@ module dispatch #(
             // --------------------------------------------------------
             // Dispatch: Move from Pipeline Buffer to Reservation Station
             // --------------------------------------------------------
-            if (pipe_buf_can_dispatch) begin
+            if (pipe_buf_can_dispatch && !flush) begin
                 
                 // Allocate ROB entry
                 rob_busy[pipe_buf_rob_tag] <= 1'b1;
@@ -323,7 +367,7 @@ module dispatch #(
                     // Dispatch to ALU RS
                     i = find_free_alu_slot();
                     rs_alu_valid[i] <= 1'b1;
-                    rs_alu_ready[i] <= 1'b1;  // Assume ready for now (no dependency tracking yet)
+                    rs_alu_ready[i] <= 1'b1;  // Assume ready for now
                     rs_alu_pc[i] <= pipe_buf_pc;
                     rs_alu_imm[i] <= pipe_buf_imm;
                     rs_alu_prs1[i] <= pipe_buf_prs1;
@@ -371,13 +415,60 @@ module dispatch #(
             // --------------------------------------------------------
             // Issue Logic: Select and issue ready instructions
             // --------------------------------------------------------
-            // (This would contain priority decoder to select oldest ready instruction)
-            // For now, simplified: just mark as not ready after one cycle
-            // In full implementation, this connects to execution units
-            
-            // Placeholder: clear issued instructions after they "execute"
-            // Real implementation would have issue/execute/writeback stages
-            
+            if (!flush) begin
+                // --- ALU Issue ---
+                // Find first valid entry
+                // Note: We use a loop here, but in hardware this is a priority encoder
+                alu_issue_valid <= 0;
+                for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                    if (rs_alu_valid[i] && !alu_issue_valid) begin
+                        alu_issue_valid <= 1;
+                        alu_issue_pc <= rs_alu_pc[i];
+                        alu_issue_imm <= rs_alu_imm[i];
+                        alu_issue_prs1 <= rs_alu_prs1[i];
+                        alu_issue_prs2 <= rs_alu_prs2[i];
+                        alu_issue_prd <= rs_alu_prd[i];
+                        alu_issue_rob_tag <= rs_alu_rob_tag[i];
+                        alu_issue_ctrl <= rs_alu_ctrl[i];
+                        
+                        rs_alu_valid[i] <= 0; // Clear from RS
+                    end
+                end
+                
+                // --- Branch Issue ---
+                br_issue_valid <= 0;
+                for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                    if (rs_branch_valid[i] && !br_issue_valid) begin
+                        br_issue_valid <= 1;
+                        br_issue_pc <= rs_branch_pc[i];
+                        br_issue_imm <= rs_branch_imm[i];
+                        br_issue_prs1 <= rs_branch_prs1[i];
+                        br_issue_prs2 <= rs_branch_prs2[i];
+                        br_issue_prd <= rs_branch_prd[i];
+                        br_issue_rob_tag <= rs_branch_rob_tag[i];
+                        br_issue_ctrl <= rs_branch_ctrl[i];
+                        
+                        rs_branch_valid[i] <= 0;
+                    end
+                end
+                
+                // --- LSU Issue ---
+                lsu_issue_valid <= 0;
+                for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                    if (rs_lsu_valid[i] && !lsu_issue_valid) begin
+                        lsu_issue_valid <= 1;
+                        lsu_issue_pc <= rs_lsu_pc[i];
+                        lsu_issue_imm <= rs_lsu_imm[i];
+                        lsu_issue_prs1 <= rs_lsu_prs1[i];
+                        lsu_issue_prs2 <= rs_lsu_prs2[i];
+                        lsu_issue_prd <= rs_lsu_prd[i];
+                        lsu_issue_rob_tag <= rs_lsu_rob_tag[i];
+                        lsu_issue_ctrl <= rs_lsu_ctrl[i];
+                        
+                        rs_lsu_valid[i] <= 0;
+                    end
+                end
+            end
         end
     end
 
