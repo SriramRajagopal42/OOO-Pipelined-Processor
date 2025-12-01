@@ -66,6 +66,20 @@ module dispatch #(
     output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prd,
     output reg [`ROB_IDX_WIDTH-1:0] lsu_issue_rob_tag,
     output reg [CTRL_WIDTH-1:0] lsu_issue_ctrl
+    // ============================================================
+    // Writeback / CDB Interfaces (from Execute)
+    // ============================================================
+    input                       wb_alu_valid,
+    input [`PHYS_REG_WIDTH-1:0] wb_alu_prd,
+    input [`XLEN-1:0]           wb_alu_result,
+    
+    input                       wb_br_valid,
+    input [`PHYS_REG_WIDTH-1:0] wb_br_prd,
+    input [`XLEN-1:0]           wb_br_result,
+    
+    input                       wb_lsu_valid,
+    input [`PHYS_REG_WIDTH-1:0] wb_lsu_prd,
+    input [`XLEN-1:0]           wb_lsu_result
 );
 
     // ============================================================
@@ -111,12 +125,20 @@ module dispatch #(
     wire rob_has_space = !rob_full;
     
     // ============================================================
+    // Physical Register Scoreboard (Busy Table)
+    // ============================================================
+    // 1 = Busy (Value not computed yet), 0 = Ready (Value in PRF)
+    // x0 is always ready (never busy)
+    reg [`NUM_PHYS_REGS-1:0] phys_reg_busy;
+    
+    // ============================================================
     // 3. RESERVATION STATIONS (3 types, each size 8)
     // ============================================================
     
     // --- ALU Reservation Station ---
     reg                         rs_alu_valid [`RS_ALU_SIZE-1:0];
-    reg                         rs_alu_ready [`RS_ALU_SIZE-1:0];
+    reg                         rs_alu_op1_ready [`RS_ALU_SIZE-1:0]; // Operand 1 ready?
+    reg                         rs_alu_op2_ready [`RS_ALU_SIZE-1:0]; // Operand 2 ready?
     reg [`XLEN-1:0]             rs_alu_pc [`RS_ALU_SIZE-1:0];
     reg [`XLEN-1:0]             rs_alu_imm [`RS_ALU_SIZE-1:0];
     reg [`PHYS_REG_WIDTH-1:0]   rs_alu_prs1 [`RS_ALU_SIZE-1:0];
@@ -127,7 +149,8 @@ module dispatch #(
     
     // --- Branch Reservation Station ---
     reg                         rs_branch_valid [`RS_BRANCH_SIZE-1:0];
-    reg                         rs_branch_ready [`RS_BRANCH_SIZE-1:0];
+    reg                         rs_branch_op1_ready [`RS_BRANCH_SIZE-1:0];
+    reg                         rs_branch_op2_ready [`RS_BRANCH_SIZE-1:0];
     reg [`XLEN-1:0]             rs_branch_pc [`RS_BRANCH_SIZE-1:0];
     reg [`XLEN-1:0]             rs_branch_imm [`RS_BRANCH_SIZE-1:0];
     reg [`PHYS_REG_WIDTH-1:0]   rs_branch_prs1 [`RS_BRANCH_SIZE-1:0];
@@ -138,7 +161,8 @@ module dispatch #(
     
     // --- LSU Reservation Station ---
     reg                         rs_lsu_valid [`RS_LSU_SIZE-1:0];
-    reg                         rs_lsu_ready [`RS_LSU_SIZE-1:0];
+    reg                         rs_lsu_op1_ready [`RS_LSU_SIZE-1:0];
+    reg                         rs_lsu_op2_ready [`RS_LSU_SIZE-1:0];
     reg [`XLEN-1:0]             rs_lsu_pc [`RS_LSU_SIZE-1:0];
     reg [`XLEN-1:0]             rs_lsu_imm [`RS_LSU_SIZE-1:0];
     reg [`PHYS_REG_WIDTH-1:0]   rs_lsu_prs1 [`RS_LSU_SIZE-1:0];
@@ -278,22 +302,28 @@ module dispatch #(
             rob_tail_checkpoint <= 0;
             rob_count_checkpoint <= 0;
             
+            // Reset Busy Table
+            phys_reg_busy <= 0;
+            
             // Reset ALU RS
             for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
                 rs_alu_valid[i] <= 0;
-                rs_alu_ready[i] <= 0;
+                rs_alu_op1_ready[i] <= 0;
+                rs_alu_op2_ready[i] <= 0;
             end
             
             // Reset Branch RS
             for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
                 rs_branch_valid[i] <= 0;
-                rs_branch_ready[i] <= 0;
+                rs_branch_op1_ready[i] <= 0;
+                rs_branch_op2_ready[i] <= 0;
             end
             
             // Reset LSU RS
             for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
                 rs_lsu_valid[i] <= 0;
-                rs_lsu_ready[i] <= 0;
+                rs_lsu_op1_ready[i] <= 0;
+                rs_lsu_op2_ready[i] <= 0;
             end
             
             // Reset Issue Outputs
@@ -318,21 +348,90 @@ module dispatch #(
                 // Clear all reservation stations
                 for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
                     rs_alu_valid[i] <= 0;
-                    rs_alu_ready[i] <= 0;
                 end
                 for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
                     rs_branch_valid[i] <= 0;
-                    rs_branch_ready[i] <= 0;
                 end
                 for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
                     rs_lsu_valid[i] <= 0;
-                    rs_lsu_ready[i] <= 0;
                 end
+                
+                // Reset Busy Table (Ideally we should restore from checkpoint too, but for now just clear all busy?)
+                // Actually, if we flush, we should restore map table (handled in rename). 
+                // But the busy status of physical registers needs to be consistent.
+                // Simplified: Assume all registers become ready on flush? No, that's wrong.
+                // Correct way: We need to checkpoint busy table too.
+                // For this assignment, let's assume we don't need perfect recovery of busy bits yet, 
+                // or we just clear busy bits for registers allocated after the branch.
+                // Since we don't track which regs were allocated when, let's just NOT clear busy bits on flush for now,
+                // relying on the fact that the map table restores to old mappings which should be valid (not busy).
+                // But wait, if we restore to old mappings, those registers should be ready.
+                // Let's leave busy bits as is. The "future" busy bits will be overwritten when those regs are re-allocated.
                 
                 // Clear Issue Outputs
                 alu_issue_valid <= 0;
                 br_issue_valid <= 0;
                 lsu_issue_valid <= 0;
+            end
+            
+            // --------------------------------------------------------
+            // Wakeup Logic (CDB Snooping)
+            // --------------------------------------------------------
+            // Update Busy Table
+            if (wb_alu_valid && wb_alu_prd != 0) phys_reg_busy[wb_alu_prd] <= 0;
+            if (wb_br_valid && wb_br_prd != 0)   phys_reg_busy[wb_br_prd] <= 0;
+            if (wb_lsu_valid && wb_lsu_prd != 0) phys_reg_busy[wb_lsu_prd] <= 0;
+            
+            // Update RS Operands
+            for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
+                if (rs_alu_valid[i]) begin
+                    if (!rs_alu_op1_ready[i]) begin
+                        if ((wb_alu_valid && rs_alu_prs1[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_alu_prs1[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_alu_prs1[i] == wb_lsu_prd))
+                            rs_alu_op1_ready[i] <= 1;
+                    end
+                    if (!rs_alu_op2_ready[i]) begin
+                        if ((wb_alu_valid && rs_alu_prs2[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_alu_prs2[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_alu_prs2[i] == wb_lsu_prd))
+                            rs_alu_op2_ready[i] <= 1;
+                    end
+                end
+            end
+            
+            for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
+                if (rs_branch_valid[i]) begin
+                    if (!rs_branch_op1_ready[i]) begin
+                        if ((wb_alu_valid && rs_branch_prs1[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_branch_prs1[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_branch_prs1[i] == wb_lsu_prd))
+                            rs_branch_op1_ready[i] <= 1;
+                    end
+                    if (!rs_branch_op2_ready[i]) begin
+                        if ((wb_alu_valid && rs_branch_prs2[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_branch_prs2[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_branch_prs2[i] == wb_lsu_prd))
+                            rs_branch_op2_ready[i] <= 1;
+                    end
+                end
+            end
+            
+            for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
+                if (rs_lsu_valid[i]) begin
+                    if (!rs_lsu_op1_ready[i]) begin
+                        if ((wb_alu_valid && rs_lsu_prs1[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_lsu_prs1[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_lsu_prs1[i] == wb_lsu_prd))
+                            rs_lsu_op1_ready[i] <= 1;
+                    end
+                    if (!rs_lsu_op2_ready[i]) begin
+                        if ((wb_alu_valid && rs_lsu_prs2[i] == wb_alu_prd) ||
+                            (wb_br_valid && rs_lsu_prs2[i] == wb_br_prd) ||
+                            (wb_lsu_valid && rs_lsu_prs2[i] == wb_lsu_prd))
+                            rs_lsu_op2_ready[i] <= 1;
+                    end
+                end
             end
             
             // --------------------------------------------------------
@@ -362,12 +461,40 @@ module dispatch #(
                 rob_tail <= (rob_tail + 1) % `ROB_SIZE;
                 rob_count <= rob_count + 1;
                 
+                // Set Busy Bit for Destination Register
+                if (pipe_buf_ctrl[`C_REGWRITE] && pipe_buf_prd != 0) begin
+                    phys_reg_busy[pipe_buf_prd] <= 1;
+                end
+                
+                // Check Operand Readiness (Dispatch Logic)
+                // If register is not busy, it's ready.
+                // Also handle x0 (always ready).
+                // Note: We need to check if the register is being written back THIS cycle too (Forwarding/Bypass logic for Dispatch)
+                
+                reg op1_rdy, op2_rdy;
+                
+                // Check Op1
+                if (pipe_buf_prs1 == 0) op1_rdy = 1; // x0
+                else if (!phys_reg_busy[pipe_buf_prs1]) op1_rdy = 1; // Not busy
+                else if ((wb_alu_valid && wb_alu_prd == pipe_buf_prs1) ||
+                         (wb_br_valid && wb_br_prd == pipe_buf_prs1) ||
+                         (wb_lsu_valid && wb_lsu_prd == pipe_buf_prs1)) op1_rdy = 1; // Waking up now
+                else op1_rdy = 0;
+                
+                // Check Op2
+                if (pipe_buf_prs2 == 0) op2_rdy = 1; // x0
+                else if (!phys_reg_busy[pipe_buf_prs2]) op2_rdy = 1; // Not busy
+                else if ((wb_alu_valid && wb_alu_prd == pipe_buf_prs2) ||
+                         (wb_br_valid && wb_br_prd == pipe_buf_prs2) ||
+                         (wb_lsu_valid && wb_lsu_prd == pipe_buf_prs2)) op2_rdy = 1; // Waking up now
+                else op2_rdy = 0;
+                
                 // Dispatch to appropriate RS
                 if (is_alu_op) begin
-                    // Dispatch to ALU RS
                     i = find_free_alu_slot();
                     rs_alu_valid[i] <= 1'b1;
-                    rs_alu_ready[i] <= 1'b1;  // Assume ready for now
+                    rs_alu_op1_ready[i] <= op1_rdy;
+                    rs_alu_op2_ready[i] <= op2_rdy;
                     rs_alu_pc[i] <= pipe_buf_pc;
                     rs_alu_imm[i] <= pipe_buf_imm;
                     rs_alu_prs1[i] <= pipe_buf_prs1;
@@ -377,10 +504,10 @@ module dispatch #(
                     rs_alu_ctrl[i] <= pipe_buf_ctrl;
                 end
                 else if (is_branch_op) begin
-                    // Dispatch to Branch RS
                     i = find_free_branch_slot();
                     rs_branch_valid[i] <= 1'b1;
-                    rs_branch_ready[i] <= 1'b1;
+                    rs_branch_op1_ready[i] <= op1_rdy;
+                    rs_branch_op2_ready[i] <= op2_rdy;
                     rs_branch_pc[i] <= pipe_buf_pc;
                     rs_branch_imm[i] <= pipe_buf_imm;
                     rs_branch_prs1[i] <= pipe_buf_prs1;
@@ -395,10 +522,10 @@ module dispatch #(
                     rob_count_checkpoint <= rob_count;
                 end
                 else if (is_lsu_op) begin
-                    // Dispatch to LSU RS
                     i = find_free_lsu_slot();
                     rs_lsu_valid[i] <= 1'b1;
-                    rs_lsu_ready[i] <= 1'b1;
+                    rs_lsu_op1_ready[i] <= op1_rdy;
+                    rs_lsu_op2_ready[i] <= op2_rdy;
                     rs_lsu_pc[i] <= pipe_buf_pc;
                     rs_lsu_imm[i] <= pipe_buf_imm;
                     rs_lsu_prs1[i] <= pipe_buf_prs1;
@@ -417,11 +544,9 @@ module dispatch #(
             // --------------------------------------------------------
             if (!flush) begin
                 // --- ALU Issue ---
-                // Find first valid entry
-                // Note: We use a loop here, but in hardware this is a priority encoder
                 alu_issue_valid <= 0;
                 for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
-                    if (rs_alu_valid[i] && !alu_issue_valid) begin
+                    if (rs_alu_valid[i] && rs_alu_op1_ready[i] && rs_alu_op2_ready[i] && !alu_issue_valid) begin
                         alu_issue_valid <= 1;
                         alu_issue_pc <= rs_alu_pc[i];
                         alu_issue_imm <= rs_alu_imm[i];
@@ -438,7 +563,7 @@ module dispatch #(
                 // --- Branch Issue ---
                 br_issue_valid <= 0;
                 for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) begin
-                    if (rs_branch_valid[i] && !br_issue_valid) begin
+                    if (rs_branch_valid[i] && rs_branch_op1_ready[i] && rs_branch_op2_ready[i] && !br_issue_valid) begin
                         br_issue_valid <= 1;
                         br_issue_pc <= rs_branch_pc[i];
                         br_issue_imm <= rs_branch_imm[i];
@@ -455,7 +580,7 @@ module dispatch #(
                 // --- LSU Issue ---
                 lsu_issue_valid <= 0;
                 for (i = 0; i < `RS_LSU_SIZE; i = i + 1) begin
-                    if (rs_lsu_valid[i] && !lsu_issue_valid) begin
+                    if (rs_lsu_valid[i] && rs_lsu_op1_ready[i] && rs_lsu_op2_ready[i] && !lsu_issue_valid) begin
                         lsu_issue_valid <= 1;
                         lsu_issue_pc <= rs_lsu_pc[i];
                         lsu_issue_imm <= rs_lsu_imm[i];
@@ -469,6 +594,79 @@ module dispatch #(
                     end
                 end
             end
+        end
+    end
+
+endmodule
+
+
+// ============================================================
+// PHYSICAL REGISTER FILE (PRF) MODULE
+// ============================================================
+// 128 registers, multi-ported for reading from all RSs
+// ============================================================
+
+module physical_regfile (
+    input                           clk,
+    input                           rst,
+    
+    // Read ports (multiple for simultaneous reads)
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr1,
+    output reg [`XLEN-1:0]           rd_data1,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr2,
+    output reg [`XLEN-1:0]           rd_data2,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr3,
+    output reg [`XLEN-1:0]           rd_data3,
+    
+    input      [`PRF_ADDR_WIDTH-1:0] rd_addr4,
+    output reg [`XLEN-1:0]           rd_data4,
+    
+    // Write ports (3 ports for ALU, Branch, LSU)
+    input                           wr_en1,
+    input      [`PRF_ADDR_WIDTH-1:0] wr_addr1,
+    input      [`XLEN-1:0]           wr_data1,
+    
+    input                           wr_en2,
+    input      [`PRF_ADDR_WIDTH-1:0] wr_addr2,
+    input      [`XLEN-1:0]           wr_data2,
+    
+    input                           wr_en3,
+    input      [`PRF_ADDR_WIDTH-1:0] wr_addr3,
+    input      [`XLEN-1:0]           wr_data3
+);
+
+    // Register file storage
+    reg [`XLEN-1:0] registers [`PRF_SIZE-1:0];
+    
+    integer i;
+    
+    // Initialize
+    initial begin
+        for (i = 0; i < `PRF_SIZE; i = i + 1) begin
+            registers[i] = 0;
+        end
+    end
+    
+    // Read ports (asynchronous)
+    always @(*) begin
+        rd_data1 = registers[rd_addr1];
+        rd_data2 = registers[rd_addr2];
+        rd_data3 = registers[rd_addr3];
+        rd_data4 = registers[rd_addr4];
+    end
+    
+    // Write ports (synchronous)
+    always @(posedge clk or posedge rst) begin
+        if (rst) begin
+            for (i = 0; i < `PRF_SIZE; i = i + 1) begin
+                registers[i] <= 0;
+            end
+        end else begin
+            if (wr_en1 && wr_addr1 != 0) registers[wr_addr1] <= wr_data1;
+            if (wr_en2 && wr_addr2 != 0) registers[wr_addr2] <= wr_data2;
+            if (wr_en3 && wr_addr3 != 0) registers[wr_addr3] <= wr_data3;
         end
     end
 

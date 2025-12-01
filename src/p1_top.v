@@ -167,7 +167,12 @@ module phase1_top #(
         
         .lsu_issue_valid(lsu_iss_valid), .lsu_issue_pc(lsu_iss_pc), .lsu_issue_imm(lsu_iss_imm),
         .lsu_issue_prs1(lsu_iss_prs1), .lsu_issue_prs2(lsu_iss_prs2), .lsu_issue_prd(lsu_iss_prd),
-        .lsu_issue_rob_tag(lsu_iss_rob), .lsu_issue_ctrl(lsu_iss_ctrl)
+        .lsu_issue_rob_tag(lsu_iss_rob), .lsu_issue_ctrl(lsu_iss_ctrl),
+        
+        // Writeback / CDB Inputs
+        .wb_alu_valid(alu_out_valid), .wb_alu_prd(alu_out_prd), .wb_alu_result(alu_out_result),
+        .wb_br_valid(br_out_valid), .wb_br_prd(br_out_prd), .wb_br_result(br_out_result),
+        .wb_lsu_valid(lsu_out_valid), .wb_lsu_prd(lsu_out_prd), .wb_lsu_result(lsu_out_result)
     );
     
     // ============================================================
@@ -175,9 +180,6 @@ module phase1_top #(
     // ============================================================
     wire [`PHYS_REG_WIDTH-1:0] prf_raddr1, prf_raddr2, prf_raddr3, prf_raddr4;
     wire [31:0] prf_rdata1, prf_rdata2, prf_rdata3, prf_rdata4;
-    wire prf_wen;
-    wire [`PHYS_REG_WIDTH-1:0] prf_waddr;
-    wire [31:0] prf_wdata;
     
     physical_regfile prf_inst (
         .clk(clk), .rst(rst),
@@ -185,7 +187,11 @@ module phase1_top #(
         .rd_addr2(prf_raddr2), .rd_data2(prf_rdata2),
         .rd_addr3(prf_raddr3), .rd_data3(prf_rdata3),
         .rd_addr4(prf_raddr4), .rd_data4(prf_rdata4),
-        .wr_en(prf_wen), .wr_addr(prf_waddr), .wr_data(prf_wdata)
+        
+        // Write Ports (ALU, Branch, LSU)
+        .wr_en1(alu_out_valid), .wr_addr1(alu_out_prd), .wr_data1(alu_out_result),
+        .wr_en2(br_out_valid && (br_out_prd != 0)), .wr_addr2(br_out_prd), .wr_data2(br_out_result),
+        .wr_en3(lsu_out_valid), .wr_addr3(lsu_out_prd), .wr_data3(lsu_out_result)
     );
     
     // ============================================================
@@ -239,22 +245,6 @@ module phase1_top #(
         .lsu_out_valid(lsu_out_valid), .lsu_out_result(lsu_out_result),
         .lsu_out_prd(lsu_out_prd), .lsu_out_rob_tag(lsu_out_rob)
     );
-    
-    // ============================================================
-    // 7. Writeback Arbiter (Simple)
-    // ============================================================
-    // Currently only 1 write port on PRF.
-    // Priority: ALU > LSU > Branch
-    
-    assign prf_wen = alu_out_valid || lsu_out_valid || (br_out_valid && (br_out_prd != 0));
-    
-    assign prf_waddr = alu_out_valid ? alu_out_prd : 
-                      (lsu_out_valid ? lsu_out_prd : 
-                      (br_out_valid ? br_out_prd : 0));
-                      
-    assign prf_wdata = alu_out_valid ? alu_out_result : 
-                      (lsu_out_valid ? lsu_out_result : 
-                      (br_out_valid ? br_out_result : 0));
     
     // Flush signal logic
     assign flush_signal = br_out_valid && br_out_mispredict;
