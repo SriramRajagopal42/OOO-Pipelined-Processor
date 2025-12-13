@@ -1,7 +1,7 @@
 `include "defines.vh"
 
 module execute #(
-    parameter CTRL_WIDTH = 16
+    parameter CTRL_WIDTH = 19
 )(
     input clk,
     input rst,
@@ -156,6 +156,7 @@ module execute #(
     
     reg br_taken;
     wire [2:0] br_type = br_ctrl[`C_BR_TYPE_H:`C_BR_TYPE_L];
+    wire [`XLEN-1:0] br_target; 
     
     always @(*) begin
         case (br_type)
@@ -186,8 +187,7 @@ module execute #(
                 br_out_prd <= br_prd;
                 
                 // Calculate target
-                wire [`XLEN-1:0] target = (br_ctrl[`C_JUMP]) ? (br_op1 + br_imm) : (br_pc + br_imm);
-                br_out_target <= target;
+                br_out_target <= br_target;
                 
                 // Calculate result (PC+4) for JAL/JALR
                 if (br_ctrl[`C_JUMP]) begin

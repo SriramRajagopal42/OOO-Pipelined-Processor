@@ -11,7 +11,7 @@
 // ============================================================
 
 module dispatch #(
-    parameter CTRL_WIDTH = 16
+    parameter CTRL_WIDTH = 19
 )(
     input                       clk,
     input                       rst,
@@ -65,7 +65,7 @@ module dispatch #(
     output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prs2,
     output reg [`PHYS_REG_WIDTH-1:0] lsu_issue_prd,
     output reg [`ROB_IDX_WIDTH-1:0] lsu_issue_rob_tag,
-    output reg [CTRL_WIDTH-1:0] lsu_issue_ctrl
+    output reg [CTRL_WIDTH-1:0] lsu_issue_ctrl,
     // ============================================================
     // Writeback / CDB Interfaces (from Execute)
     // ============================================================

@@ -1,7 +1,7 @@
 `include "defines.vh"
 
 module decode #(
-    parameter CTRL_WIDTH = 16
+    parameter CTRL_WIDTH = 19
 )(
     input                  clk,
     input                  rst,
