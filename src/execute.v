@@ -78,6 +78,16 @@ module execute #(
     output reg [`ROB_IDX_WIDTH-1:0] lsu_out_rob_tag
 );
 
+    `ifndef SYNTHESIS
+        always @(*) begin
+            if (alu_valid && lsu_valid) begin
+                $display("ERROR: execute got alu_valid && lsu_valid same cycle (PRF port conflict).");
+                $stop;
+            end
+        end
+    `endif
+
+
     // ============================================================
     // 1. Register Read Logic (Read after Issue)
     // ============================================================
@@ -96,10 +106,13 @@ module execute #(
     // Port 3: Branch src1
     // Port 4: Branch src2
     
-    assign prf_raddr1 = alu_valid ? alu_prs1 : lsu_prs1;
-    assign prf_raddr2 = alu_prs2;
-    assign prf_raddr3 = br_prs1;
-    assign prf_raddr4 = br_prs2;
+    assign prf_raddr1 = (alu_valid) ? alu_prs1 :
+                        (lsu_valid) ? lsu_prs1 :
+                        {`PHYS_REG_WIDTH{1'b0}};  
+    assign prf_raddr2 = (alu_valid) ? alu_prs2 : {`PHYS_REG_WIDTH{1'b0}}; 
+    assign prf_raddr3 = (br_valid)  ? br_prs1  : {`PHYS_REG_WIDTH{1'b0}}; 
+    assign prf_raddr4 = (br_valid)  ? br_prs2  : {`PHYS_REG_WIDTH{1'b0}}; 
+
     
     // Operand Muxing
     wire [`XLEN-1:0] alu_op1 = prf_rdata1;
