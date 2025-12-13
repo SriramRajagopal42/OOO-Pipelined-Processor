@@ -1,7 +1,7 @@
 `include "defines.vh"
 
 module rename #(
-    parameter CTRL_WIDTH = 16
+    parameter CTRL_WIDTH = 19
 )(
     input                       clk,
     input                       rst,
@@ -43,46 +43,56 @@ module rename #(
 );
 
     // ============================================================
-    // Map Table: Architectural -> Physical Register Mapping
+    // Map tables
     // ============================================================
-    
-    // Current map table (speculative state)
+
+    // Speculative map table (used for renaming)
     reg [`PHYS_REG_WIDTH-1:0] map_table [`NUM_ARCH_REGS-1:0];
-    
-    // Checkpointed map table (for recovery from misspeculation)
-    reg [`PHYS_REG_WIDTH-1:0] map_table_checkpoint [`NUM_ARCH_REGS-1:0];
+
+    // Committed map table (optional but useful sanity-wise)
+    reg [`PHYS_REG_WIDTH-1:0] committed_map_table [`NUM_ARCH_REGS-1:0];
+
+    // Single branch checkpoint snapshot
+    reg [`PHYS_REG_WIDTH-1:0] chkpt_map_table [`NUM_ARCH_REGS-1:0];
+
     
     // ============================================================
-    // Free List: Track free physical registers
+    //  Free List FIFO
     // ============================================================
-    
-    // Circular buffer implementation: track range of free registers
-    reg [`PHYS_REG_WIDTH-1:0] free_list_head;  // points to next free register to allocate
-    reg [`PHYS_REG_WIDTH-1:0] free_list_tail;  // points to last free register
-    reg [`PHYS_REG_WIDTH:0]   free_count;      // number of free registers (needs extra bit)
-    
-    // Checkpointed free list for recovery
-    reg [`PHYS_REG_WIDTH-1:0] free_list_head_checkpoint;
-    reg [`PHYS_REG_WIDTH-1:0] free_list_tail_checkpoint;
-    reg [`PHYS_REG_WIDTH:0]   free_count_checkpoint;
+
+    reg [`PHYS_REG_WIDTH-1:0] freelist [0:`NUM_PHYS_REGS-1];
+    reg [`PHYS_REG_WIDTH-1:0] head_ptr;
+    reg [`PHYS_REG_WIDTH-1:0] tail_ptr;
+    reg [`PHYS_REG_WIDTH:0]   free_count;
+
+    // Checkpoint pointers/counters (NOTE: does NOT checkpoint freelist contents)
+    reg [`PHYS_REG_WIDTH-1:0] chkpt_head_ptr;
+    reg [`PHYS_REG_WIDTH-1:0] chkpt_tail_ptr;
+    reg [`PHYS_REG_WIDTH:0]   chkpt_free_count;
+
     
     // ============================================================
     // ROB Tag Counter
     // ============================================================
     
     reg [`ROB_IDX_WIDTH-1:0] rob_tag_counter;
-    reg [`ROB_IDX_WIDTH-1:0] rob_tag_counter_checkpoint;
+    reg [`ROB_IDX_WIDTH-1:0] chkpt_rob_tag_counter;
     
     // ============================================================
-    // Handshaking
+    // Handshaking + allocate/free decisions
     // ============================================================
-    
-    wire needs_preg = in_ctrl[`C_REGWRITE] && (in_rd != 5'd0); // x0 doesn't need physical reg
-    wire has_free_preg = (free_count > 0);
-    wire can_accept = has_free_preg || !needs_preg;
-    
+
+    wire needs_preg = in_ctrl[`C_REGWRITE] && (in_rd != 5'd0);
+
+    wire free_from_commit = commit_valid && (commit_old_prd >= `NUM_ARCH_REGS);
+    wire has_free_preg    = (free_count > 0) || free_from_commit; // allow same-cycle commit to unblock
+    wire can_accept       = has_free_preg || !needs_preg;
+
     assign in_ready = out_ready && can_accept;
     wire fire = in_valid && in_ready;
+
+    wire do_alloc = fire && needs_preg;
+    wire do_free  = free_from_commit;
     
     // ============================================================
     // Register Mapping Logic
@@ -91,152 +101,157 @@ module rename #(
     wire [`PHYS_REG_WIDTH-1:0] prs1_mapped = map_table[in_rs1];
     wire [`PHYS_REG_WIDTH-1:0] prs2_mapped = map_table[in_rs2];
     wire [`PHYS_REG_WIDTH-1:0] old_prd_mapped = map_table[in_rd];
-    
-    // Allocate new physical register from free list
-    wire [`PHYS_REG_WIDTH-1:0] new_prd = free_list_head;
+
+    // Next allocated PRD comes from freelist head
+    wire [`PHYS_REG_WIDTH-1:0] new_prd = freelist[head_ptr];
     
     // ============================================================
     // Main Sequential Logic
     // ============================================================
+    // Wrap helpers
+    function [`PHYS_REG_WIDTH-1:0] inc_ptr;
+        input [`PHYS_REG_WIDTH-1:0] p;
+        begin
+            if (p == (`NUM_PHYS_REGS-1)) inc_ptr = {`PHYS_REG_WIDTH{1'b0}};
+            else                         inc_ptr = p + 1'b1;
+        end
+    endfunction
+
     
     integer i;
     
     always @(posedge clk or posedge rst) begin
         if (rst) begin
-            // Reset map table: architectural reg i -> physical reg i
+            // Init map tables: arch i -> phys i
             for (i = 0; i < `NUM_ARCH_REGS; i = i + 1) begin
                 map_table[i] <= i[`PHYS_REG_WIDTH-1:0];
-                map_table_checkpoint[i] <= i[`PHYS_REG_WIDTH-1:0];
+                committed_map_table[i] <= i[`PHYS_REG_WIDTH-1:0];
+                chkpt_map_table[i] <= i[`PHYS_REG_WIDTH-1:0];
             end
-            
-            // Initialize free list: registers 32-63 are free initially
-            // (0-31 are mapped to architectural registers initially)
-            free_list_head <= `NUM_ARCH_REGS;
-            free_list_tail <= `NUM_PHYS_REGS - 1;
-            free_count <= `NUM_PHYS_REGS - `NUM_ARCH_REGS;
-            
-            free_list_head_checkpoint <= `NUM_ARCH_REGS;
-            free_list_tail_checkpoint <= `NUM_PHYS_REGS - 1;
-            free_count_checkpoint <= `NUM_PHYS_REGS - `NUM_ARCH_REGS;
-            
-            // Reset ROB tag counter
-            rob_tag_counter <= 0;
-            rob_tag_counter_checkpoint <= 0;
-            
-            // Reset outputs
-            out_valid <= 0;
-            out_pc <= 0;
-            out_instr <= 0;
-            out_imm <= 0;
-            out_prs1 <= 0;
-            out_prs2 <= 0;
-            out_prd <= 0;
-            out_old_prd <= 0;
-            out_ard <= 0;
-            out_rob_tag <= 0;
-            out_ctrl <= 0;
-            
+
+            // Init freelist with 32..NUM_PHYS_REGS-1
+            // Fill starting at freelist[0]
+            for (i = 0; i < (`NUM_PHYS_REGS - `NUM_ARCH_REGS); i = i + 1) begin
+                freelist[i] <= (`NUM_ARCH_REGS + i)[`PHYS_REG_WIDTH-1:0];
+            end
+            // (rest don't-care, but init to 0 for cleanliness)
+            for (i = (`NUM_PHYS_REGS - `NUM_ARCH_REGS); i < `NUM_PHYS_REGS; i = i + 1) begin
+                freelist[i] <= {`PHYS_REG_WIDTH{1'b0}};
+            end
+
+            head_ptr    <= {`PHYS_REG_WIDTH{1'b0}};
+            tail_ptr    <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS)[`PHYS_REG_WIDTH-1:0];
+            free_count  <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS);
+
+            chkpt_head_ptr   <= {`PHYS_REG_WIDTH{1'b0}};
+            chkpt_tail_ptr   <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS)[`PHYS_REG_WIDTH-1:0];
+            chkpt_free_count <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS);
+
+            rob_tag_counter <= {`ROB_IDX_WIDTH{1'b0}};
+            chkpt_rob_tag_counter <= {`ROB_IDX_WIDTH{1'b0}};
+
+            out_valid <= 1'b0;
+            out_pc <= {`XLEN{1'b0}};
+            out_instr <= {`XLEN{1'b0}};
+            out_imm <= {`XLEN{1'b0}};
+            out_prs1 <= {`PHYS_REG_WIDTH{1'b0}};
+            out_prs2 <= {`PHYS_REG_WIDTH{1'b0}};
+            out_prd  <= {`PHYS_REG_WIDTH{1'b0}};
+            out_old_prd <= {`PHYS_REG_WIDTH{1'b0}};
+            out_ard <= 5'd0;
+            out_rob_tag <= {`ROB_IDX_WIDTH{1'b0}};
+            out_ctrl <= {CTRL_WIDTH{1'b0}};
         end else begin
             // ------------------------------------------------------------
-            // Misspeculation Recovery
+            // Restore from checkpoint (single snapshot)
             // ------------------------------------------------------------
             if (checkpoint_restore) begin
-                // Restore map table from checkpoint
                 for (i = 0; i < `NUM_ARCH_REGS; i = i + 1) begin
-                    map_table[i] <= map_table_checkpoint[i];
+                    map_table[i] <= chkpt_map_table[i];
                 end
-                
-                // Restore free list from checkpoint
-                free_list_head <= free_list_head_checkpoint;
-                free_list_tail <= free_list_tail_checkpoint;
-                free_count <= free_count_checkpoint;
-                
-                // Restore ROB tag counter
-                rob_tag_counter <= rob_tag_counter_checkpoint;
-                
-                // Invalidate output
-                out_valid <= 0;
-            end
-            
-            // ------------------------------------------------------------
-            // Normal Operation: Rename + Allocate
-            // ------------------------------------------------------------
-            else if (fire) begin
-                // Update output registers
-                out_valid <= 1'b1;
-                out_pc <= in_pc;
-                out_instr <= in_instr;
-                out_imm <= in_imm;
-                out_ctrl <= in_ctrl;
-                out_ard <= in_rd;
-                out_rob_tag <= rob_tag_counter;
-                
-                // Map source registers
-                out_prs1 <= prs1_mapped;
-                out_prs2 <= prs2_mapped;
-                
-                // Handle destination register
-                if (needs_preg) begin
-                    // Allocate new physical register
-                    out_prd <= new_prd;
-                    out_old_prd <= old_prd_mapped;
-                    
-                    // Update map table (speculative)
-                    map_table[in_rd] <= new_prd;
-                    
-                    // Update free list head
-                    free_list_head <= (free_list_head + 1) % `NUM_PHYS_REGS;
-                    free_count <= free_count - 1;
-                end else begin
-                    // No destination register (e.g., stores, branches)
-                    out_prd <= 0;
-                    out_old_prd <= old_prd_mapped;
-                end
-                
-                // Increment ROB tag counter
-                rob_tag_counter <= (rob_tag_counter + 1) % `ROB_SIZE;
-                
-            end else if (out_ready) begin
-                // Output consumed, clear valid
+                head_ptr   <= chkpt_head_ptr;
+                tail_ptr   <= chkpt_tail_ptr;
+                free_count <= chkpt_free_count;
+                rob_tag_counter <= chkpt_rob_tag_counter;
+
                 out_valid <= 1'b0;
-            end
-            
-            // ------------------------------------------------------------
-            // Commit: Update checkpointed map table and free old register
-            // ------------------------------------------------------------
-            if (commit_valid) begin
-                // Update checkpointed map table
-                if (commit_ard != 5'd0) begin  // x0 never updates
-                    map_table_checkpoint[commit_ard] <= commit_prd;
+            end else begin
+                // ------------------------------------------------------------
+                // Normal rename/dispatch output
+                // ------------------------------------------------------------
+                if (fire) begin
+                    out_valid <= 1'b1;
+                    out_pc    <= in_pc;
+                    out_instr <= in_instr;
+                    out_imm   <= in_imm;
+                    out_ctrl  <= in_ctrl;
+                    out_ard   <= in_rd;
+                    out_rob_tag <= rob_tag_counter;
+
+                    out_prs1  <= prs1_mapped;
+                    out_prs2  <= prs2_mapped;
+
+                    if (needs_preg) begin
+                        out_prd     <= new_prd;
+                        out_old_prd <= old_prd_mapped;
+
+                        // speculative update
+                        map_table[in_rd] <= new_prd;
+                    end else begin
+                        out_prd     <= {`PHYS_REG_WIDTH{1'b0}};
+                        out_old_prd <= old_prd_mapped;
+                    end
+
+                    // bump ROB tag
+                    rob_tag_counter <= (rob_tag_counter + 1'b1);
+                end else if (out_ready) begin
+                    out_valid <= 1'b0;
                 end
-                
-                // Free the old physical register (if not x0's mapping)
-                if (commit_old_prd >= `NUM_ARCH_REGS) begin
-                    // Add to tail of free list
-                    free_list_tail <= (free_list_tail + 1) % `NUM_PHYS_REGS;
-                    free_count <= free_count + 1;
+
+                // ------------------------------------------------------------
+                // Free list updates (handle alloc/free in same cycle safely)
+                // ------------------------------------------------------------
+                if (do_alloc) begin
+                    head_ptr <= inc_ptr(head_ptr);
                 end
-            end
-            
-            // ------------------------------------------------------------
-            // Branch checkpoint (taken on branch instructions)
-            // ------------------------------------------------------------
-            if (fire && in_ctrl[`C_BRANCH]) begin
-                // Create checkpoint of current map table state
-                for (i = 0; i < `NUM_ARCH_REGS; i = i + 1) begin
-                    map_table_checkpoint[i] <= map_table[i];
+
+                if (do_free) begin
+                    freelist[tail_ptr] <= commit_old_prd;
+                    tail_ptr <= inc_ptr(tail_ptr);
                 end
-                
-                // Checkpoint free list state
-                free_list_head_checkpoint <= free_list_head;
-                free_list_tail_checkpoint <= free_list_tail;
-                free_count_checkpoint <= free_count;
-                
-                // Checkpoint ROB tag counter
-                rob_tag_counter_checkpoint <= rob_tag_counter;
+
+                case ({do_alloc, do_free})
+                    2'b10: free_count <= free_count - 1'b1;
+                    2'b01: free_count <= free_count + 1'b1;
+                    2'b11: free_count <= free_count;        // net 0
+                    default: free_count <= free_count;
+                endcase
+
+                // ------------------------------------------------------------
+                // Commit: update committed map table (and nothing else here)
+                // ------------------------------------------------------------
+                if (commit_valid) begin
+                    if (commit_ard != 5'd0) begin
+                        committed_map_table[commit_ard] <= commit_prd;
+                    end
+                end
+
+                // ------------------------------------------------------------
+                // Take checkpoint on branch instruction
+                // ------------------------------------------------------------
+                if (fire && in_ctrl[`C_BRANCH]) begin
+                    for (i = 0; i < `NUM_ARCH_REGS; i = i + 1) begin
+                        chkpt_map_table[i] <= map_table[i];
+                    end
+                    chkpt_head_ptr   <= head_ptr;
+                    chkpt_tail_ptr   <= tail_ptr;
+                    chkpt_free_count <= free_count;
+                    chkpt_rob_tag_counter <= rob_tag_counter;
+                end
             end
         end
     end
+
 
 endmodule
 

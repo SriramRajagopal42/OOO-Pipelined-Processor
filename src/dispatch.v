@@ -27,7 +27,6 @@ module dispatch #(
     input      [`PHYS_REG_WIDTH-1:0] in_prd,
     input      [`PHYS_REG_WIDTH-1:0] in_old_prd,
     input      [4:0]            in_ard,
-    input      [`ROB_IDX_WIDTH-1:0] in_rob_tag,
     input      [CTRL_WIDTH-1:0] in_ctrl,
     
     // Flush signal (from branch mispredict)
@@ -79,7 +78,14 @@ module dispatch #(
     
     input                       wb_lsu_valid,
     input [`PHYS_REG_WIDTH-1:0] wb_lsu_prd,
-    input [`XLEN-1:0]           wb_lsu_result
+    input [`XLEN-1:0]           wb_lsu_result,
+    
+    // ============================================================
+    // Commit Interface Outputs
+    // ============================================================
+    output reg                  commit_valid,
+    output reg [4:0]            commit_ard,
+    output reg [`PHYS_REG_WIDTH-1:0] commit_prd,
 );
 
     // ============================================================
@@ -96,7 +102,6 @@ module dispatch #(
     reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_prd;
     reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_old_prd;
     reg [4:0]                   pipe_buf_ard;
-    reg [`ROB_IDX_WIDTH-1:0]    pipe_buf_rob_tag;
     reg [CTRL_WIDTH-1:0]        pipe_buf_ctrl;
     
     // Determine which functional unit this instruction targets
@@ -128,13 +133,6 @@ module dispatch #(
     wire rob_empty = (rob_count == 0);
     wire rob_has_space = !rob_full;
     
-    // ============================================================
-    // Commit Interface Outputs
-    // ============================================================
-    output reg                  commit_valid,
-    output reg [4:0]            commit_ard,
-    output reg [`PHYS_REG_WIDTH-1:0] commit_prd,
-    output reg [`PHYS_REG_WIDTH-1:0] commit_old_prd,
     
     // ============================================================
     // Physical Register Scoreboard (Busy Table)
@@ -287,6 +285,16 @@ module dispatch #(
     // ============================================================
     
     integer i;
+    
+    //helper regs for dispatch operand readiness
+    reg op1_ready; 
+    reg op2_ready; 
+    
+    //slot indices
+    reg ['RS_IDX_WIDTH-1:0] slot_idx;
+    
+    // Allocate tag locally at ROB insert time
+    wire ['ROB_IDX_WIDTH-1:0] alloc_rob_tag = rob_tail; 
     
     always @(posedge clk or posedge rst) begin
         if (rst) begin
@@ -502,14 +510,13 @@ module dispatch #(
             // --------------------------------------------------------
             // Dispatch: Move from Pipeline Buffer to Reservation Station
             // --------------------------------------------------------
-            if (pipe_buf_can_dispatch && !flush) begin
-                
-                // Allocate ROB entry
-                rob_busy[pipe_buf_rob_tag] <= 1'b1;
-                rob_complete[pipe_buf_rob_tag] <= 1'b0; // Not complete yet
-                rob_ard[pipe_buf_rob_tag] <= pipe_buf_ard;
-                rob_prd[pipe_buf_rob_tag] <= pipe_buf_prd;
-                rob_old_prd[pipe_buf_rob_tag] <= pipe_buf_old_prd;
+            if (pipe_buf_can_dispatch) begin
+                // Allocate ROB entry at rob_tail (authoritative tag)  
+                rob_busy[alloc_rob_tag]     <= 1'b1;                  
+                rob_complete[alloc_rob_tag] <= 1'b0;                  
+                rob_ard[alloc_rob_tag]      <= pipe_buf_ard;          
+                rob_prd[alloc_rob_tag]      <= pipe_buf_prd;          
+                rob_old_prd[alloc_rob_tag]  <= pipe_buf_old_prd;      
                 
                 rob_tail <= (rob_tail + 1) % `ROB_SIZE;
                 rob_count <= rob_count + 1;
@@ -542,55 +549,52 @@ module dispatch #(
                          (wb_lsu_valid && wb_lsu_prd == pipe_buf_prs2)) op2_rdy = 1; // Waking up now
                 else op2_rdy = 0;
                 
-                // Dispatch to appropriate RS
+                // Dispatch to RS and carry alloc_rob_tag  // CHANGED
                 if (is_alu_op) begin
-                    i = find_free_alu_slot();
-                    rs_alu_valid[i] <= 1'b1;
-                    rs_alu_op1_ready[i] <= op1_rdy;
-                    rs_alu_op2_ready[i] <= op2_rdy;
-                    rs_alu_pc[i] <= pipe_buf_pc;
-                    rs_alu_imm[i] <= pipe_buf_imm;
-                    rs_alu_prs1[i] <= pipe_buf_prs1;
-                    rs_alu_prs2[i] <= pipe_buf_prs2;
-                    rs_alu_prd[i] <= pipe_buf_prd;
-                    rs_alu_rob_tag[i] <= pipe_buf_rob_tag;
-                    rs_alu_ctrl[i] <= pipe_buf_ctrl;
+                   slot_idx = find_free_alu_slot();                 // NEW
+                   rs_alu_valid[slot_idx]      <= 1'b1;
+                   rs_alu_op1_ready[slot_idx]  <= op1_rdy;
+                   rs_alu_op2_ready[slot_idx]  <= op2_rdy;
+                   rs_alu_pc[slot_idx]         <= pipe_buf_pc;
+                   rs_alu_imm[slot_idx]        <= pipe_buf_imm;
+                   rs_alu_prs1[slot_idx]       <= pipe_buf_prs1;
+                   rs_alu_prs2[slot_idx]       <= pipe_buf_prs2;
+                   rs_alu_prd[slot_idx]        <= pipe_buf_prd;
+                   rs_alu_rob_tag[slot_idx]    <= alloc_rob_tag;    // NEW (tag comes from dispatch)
+                   rs_alu_ctrl[slot_idx]       <= pipe_buf_ctrl;
+                end else if (is_branch_op) begin
+                   slot_idx = find_free_branch_slot();              // NEW
+                   rs_branch_valid[slot_idx]     <= 1'b1;
+                   rs_branch_op1_ready[slot_idx] <= op1_rdy;
+                   rs_branch_op2_ready[slot_idx] <= op2_rdy;
+                   rs_branch_pc[slot_idx]        <= pipe_buf_pc;
+                   rs_branch_imm[slot_idx]       <= pipe_buf_imm;
+                   rs_branch_prs1[slot_idx]      <= pipe_buf_prs1;
+                   rs_branch_prs2[slot_idx]      <= pipe_buf_prs2;
+                   rs_branch_prd[slot_idx]       <= pipe_buf_prd;
+                   rs_branch_rob_tag[slot_idx]   <= alloc_rob_tag;
+                   rs_branch_ctrl[slot_idx]      <= pipe_buf_ctrl;
+
+                        rob_head_checkpoint  <= rob_head;
+                        rob_tail_checkpoint  <= (rob_tail + 1) % `ROB_SIZE;  
+                        rob_count_checkpoint <= rob_count + 1;              
+                    end else if (is_lsu_op) begin
+                        slot_idx = find_free_lsu_slot();                
+                        rs_lsu_valid[slot_idx]       <= 1'b1;
+                        rs_lsu_op1_ready[slot_idx]   <= op1_rdy;
+                        rs_lsu_op2_ready[slot_idx]   <= op2_rdy;
+                        rs_lsu_pc[slot_idx]          <= pipe_buf_pc;
+                        rs_lsu_imm[slot_idx]         <= pipe_buf_imm;
+                        rs_lsu_prs1[slot_idx]        <= pipe_buf_prs1;
+                        rs_lsu_prs2[slot_idx]        <= pipe_buf_prs2;
+                        rs_lsu_prd[slot_idx]         <= pipe_buf_prd;
+                        rs_lsu_rob_tag[slot_idx]     <= alloc_rob_tag;   
+                        rs_lsu_ctrl[slot_idx]        <= pipe_buf_ctrl;
+                    end
+
+                    pipe_buf_valid <= 1'b0;
                 end
-                else if (is_branch_op) begin
-                    i = find_free_branch_slot();
-                    rs_branch_valid[i] <= 1'b1;
-                    rs_branch_op1_ready[i] <= op1_rdy;
-                    rs_branch_op2_ready[i] <= op2_rdy;
-                    rs_branch_pc[i] <= pipe_buf_pc;
-                    rs_branch_imm[i] <= pipe_buf_imm;
-                    rs_branch_prs1[i] <= pipe_buf_prs1;
-                    rs_branch_prs2[i] <= pipe_buf_prs2;
-                    rs_branch_prd[i] <= pipe_buf_prd;
-                    rs_branch_rob_tag[i] <= pipe_buf_rob_tag;
-                    rs_branch_ctrl[i] <= pipe_buf_ctrl;
-                    
-                    // Create checkpoint on branch
-                    rob_head_checkpoint <= rob_head;
-                    rob_tail_checkpoint <= rob_tail;
-                    rob_count_checkpoint <= rob_count;
-                end
-                else if (is_lsu_op) begin
-                    i = find_free_lsu_slot();
-                    rs_lsu_valid[i] <= 1'b1;
-                    rs_lsu_op1_ready[i] <= op1_rdy;
-                    rs_lsu_op2_ready[i] <= op2_rdy;
-                    rs_lsu_pc[i] <= pipe_buf_pc;
-                    rs_lsu_imm[i] <= pipe_buf_imm;
-                    rs_lsu_prs1[i] <= pipe_buf_prs1;
-                    rs_lsu_prs2[i] <= pipe_buf_prs2;
-                    rs_lsu_prd[i] <= pipe_buf_prd;
-                    rs_lsu_rob_tag[i] <= pipe_buf_rob_tag;
-                    rs_lsu_ctrl[i] <= pipe_buf_ctrl;
-                end
-                
-                // Clear pipeline buffer
-                pipe_buf_valid <= 1'b0;
-            end
+end
             
             // --------------------------------------------------------
             // Issue Logic: Select and issue ready instructions
