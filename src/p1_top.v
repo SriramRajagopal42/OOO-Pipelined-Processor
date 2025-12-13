@@ -153,6 +153,24 @@ module phase1_top #(
     wire [`ROB_IDX_WIDTH-1:0] alu_iss_rob, br_iss_rob, lsu_iss_rob;
     wire [DEC_CTRL_WIDTH-1:0] alu_iss_ctrl, br_iss_ctrl, lsu_iss_ctrl;
     
+    wire alu_out_valid;
+    wire [31:0] alu_out_result;
+    wire [`PHYS_REG_WIDTH-1:0] alu_out_prd;
+    wire [`ROB_IDX_WIDTH-1:0] alu_out_rob;
+    
+    wire br_out_valid;
+    wire br_out_mispredict;
+    wire [31:0] br_out_target;
+    wire [31:0] br_out_result;
+    wire [`PHYS_REG_WIDTH-1:0] br_out_prd;
+    wire [`ROB_IDX_WIDTH-1:0] br_out_rob;
+    
+    wire lsu_out_valid;
+    wire [31:0] lsu_out_result;
+    wire [`PHYS_REG_WIDTH-1:0] lsu_out_prd;
+    wire [`ROB_IDX_WIDTH-1:0] lsu_out_rob;
+
+    
     dispatch #(.CTRL_WIDTH(DEC_CTRL_WIDTH)) dispatch_inst (
         .clk(clk), .rst(rst),
         .in_valid(ren_out_valid), .in_ready(ren_out_ready),
@@ -209,23 +227,6 @@ module phase1_top #(
     // ============================================================
     // 6. Execute
     // ============================================================
-    
-    wire alu_out_valid;
-    wire [31:0] alu_out_result;
-    wire [`PHYS_REG_WIDTH-1:0] alu_out_prd;
-    wire [`ROB_IDX_WIDTH-1:0] alu_out_rob;
-    
-    wire br_out_valid;
-    wire br_out_mispredict;
-    wire [31:0] br_out_target;
-    wire [31:0] br_out_result;
-    wire [`PHYS_REG_WIDTH-1:0] br_out_prd;
-    wire [`ROB_IDX_WIDTH-1:0] br_out_rob;
-    
-    wire lsu_out_valid;
-    wire [31:0] lsu_out_result;
-    wire [`PHYS_REG_WIDTH-1:0] lsu_out_prd;
-    wire [`ROB_IDX_WIDTH-1:0] lsu_out_rob;
     
     execute #(.CTRL_WIDTH(DEC_CTRL_WIDTH)) execute_inst (
         .clk(clk), .rst(rst), .flush(flush_signal),
