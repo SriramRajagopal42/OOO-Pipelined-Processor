@@ -132,7 +132,7 @@ module rename #(
             // Init freelist with 32..NUM_PHYS_REGS-1
             // Fill starting at freelist[0]
             for (i = 0; i < (`NUM_PHYS_REGS - `NUM_ARCH_REGS); i = i + 1) begin
-                freelist[i] <= (`NUM_ARCH_REGS + i)[`PHYS_REG_WIDTH-1:0];
+                freelist[i] <= (`NUM_ARCH_REGS + i);
             end
             // (rest don't-care, but init to 0 for cleanliness)
             for (i = (`NUM_PHYS_REGS - `NUM_ARCH_REGS); i < `NUM_PHYS_REGS; i = i + 1) begin
@@ -140,11 +140,11 @@ module rename #(
             end
 
             head_ptr    <= {`PHYS_REG_WIDTH{1'b0}};
-            tail_ptr    <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS)[`PHYS_REG_WIDTH-1:0];
+            tail_ptr <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS); 
             free_count  <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS);
 
             chkpt_head_ptr   <= {`PHYS_REG_WIDTH{1'b0}};
-            chkpt_tail_ptr   <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS)[`PHYS_REG_WIDTH-1:0];
+            chkpt_tail_ptr <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS); 
             chkpt_free_count <= (`NUM_PHYS_REGS - `NUM_ARCH_REGS);
 
             rob_tag_counter <= {`ROB_IDX_WIDTH{1'b0}};
