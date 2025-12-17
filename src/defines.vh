@@ -11,8 +11,8 @@
 // Rename / OOO parameters
 // ------------------------------------------------------------
 `define NUM_ARCH_REGS      32     // RV32I has 32 architectural registers
-`define NUM_PHYS_REGS      64     // Number of physical registers (for rename)
-`define PHYS_REG_WIDTH      6     // log2(NUM_PHYS_REGS) = 6 bits
+`define NUM_PHYS_REGS     128   // Number of physical registers (for rename)
+`define PHYS_REG_WIDTH      7     // log2(NUM_PHYS_REGS) = 6 bits
 `define ROB_SIZE           16     // Reorder Buffer size (per spec)
 `define ROB_IDX_WIDTH       4     // log2(ROB_SIZE) = 4 bits
 
