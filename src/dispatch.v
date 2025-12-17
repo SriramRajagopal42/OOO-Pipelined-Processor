@@ -23,6 +23,9 @@ module dispatch #(
     input      [4:0]            in_ard,
     input      [`ROB_IDX_WIDTH-1:0] in_rob_tag,  // ROB tag from rename (unused, dispatch allocates its own)
     input      [CTRL_WIDTH-1:0] in_ctrl,
+    // Branch prediction info (from fetch via rename)
+    input                       in_pred_valid,
+    input                       in_pred_taken,
     
     // Flush signal (from branch mispredict)
     input                       flush,
@@ -47,6 +50,9 @@ module dispatch #(
     output reg [`PHYS_REG_WIDTH-1:0] br_issue_prd,
     output reg [`ROB_IDX_WIDTH-1:0]  br_issue_rob_tag,
     output reg [CTRL_WIDTH-1:0]      br_issue_ctrl,
+    // Branch prediction info for execute
+    output reg                  br_issue_pred_valid,
+    output reg                  br_issue_pred_taken,
 
     output reg                  lsu_issue_valid,
     output reg [`XLEN-1:0]      lsu_issue_pc,
@@ -94,6 +100,8 @@ module dispatch #(
     reg [`PHYS_REG_WIDTH-1:0]   pipe_buf_old_prd;
     reg [4:0]                   pipe_buf_ard;
     reg [CTRL_WIDTH-1:0]        pipe_buf_ctrl;
+    reg                         pipe_buf_pred_valid;
+    reg                         pipe_buf_pred_taken;
 
     wire is_alu_op    = !pipe_buf_ctrl[`C_BRANCH] && !pipe_buf_ctrl[`C_MEMREAD] && !pipe_buf_ctrl[`C_MEMWRITE];
     wire is_branch_op =  pipe_buf_ctrl[`C_BRANCH] || pipe_buf_ctrl[`C_JUMP];
@@ -150,6 +158,8 @@ module dispatch #(
     reg [`PHYS_REG_WIDTH-1:0]   rs_branch_prd       [`RS_BRANCH_SIZE-1:0];
     reg [`ROB_IDX_WIDTH-1:0]    rs_branch_rob_tag   [`RS_BRANCH_SIZE-1:0];
     reg [CTRL_WIDTH-1:0]        rs_branch_ctrl      [`RS_BRANCH_SIZE-1:0];
+    reg                         rs_branch_pred_valid [`RS_BRANCH_SIZE-1:0];
+    reg                         rs_branch_pred_taken [`RS_BRANCH_SIZE-1:0];
 
     reg                         rs_lsu_valid      [`RS_LSU_SIZE-1:0];
     reg                         rs_lsu_op1_ready  [`RS_LSU_SIZE-1:0];
@@ -287,6 +297,8 @@ module dispatch #(
             pipe_buf_old_prd <= 0;
             pipe_buf_ard <= 0;
             pipe_buf_ctrl <= 0;
+            pipe_buf_pred_valid <= 0;
+            pipe_buf_pred_taken <= 0;
 
             for (i = 0; i < `ROB_SIZE; i = i + 1) begin
                 rob_busy[i] <= 0;
@@ -323,6 +335,8 @@ module dispatch #(
 
             alu_issue_valid <= 0;
             br_issue_valid <= 0;
+            br_issue_pred_valid <= 0;
+            br_issue_pred_taken <= 0;
             lsu_issue_valid <= 0;
 
             commit_valid <= 0;
@@ -403,6 +417,8 @@ module dispatch #(
                 pipe_buf_old_prd <= in_old_prd;
                 pipe_buf_ard     <= in_ard;
                 pipe_buf_ctrl    <= in_ctrl;
+                pipe_buf_pred_valid <= in_pred_valid;
+                pipe_buf_pred_taken <= in_pred_taken;
             end
 
             // --------------------------------------------------------
@@ -475,6 +491,8 @@ module dispatch #(
                         rs_branch_prd[slot_idx]       <= pipe_buf_prd;
                         rs_branch_rob_tag[slot_idx]   <= alloc_rob_tag;
                         rs_branch_ctrl[slot_idx]      <= pipe_buf_ctrl;
+                        rs_branch_pred_valid[slot_idx] <= pipe_buf_pred_valid;
+                        rs_branch_pred_taken[slot_idx] <= pipe_buf_pred_taken;
 
                         // Checkpoint after inserting the branch/jump into ROB
                         // This captures the state BEFORE the branch completes
@@ -527,6 +545,8 @@ module dispatch #(
                         br_issue_prd     <= rs_branch_prd[i];
                         br_issue_rob_tag <= rs_branch_rob_tag[i];
                         br_issue_ctrl    <= rs_branch_ctrl[i];
+                        br_issue_pred_valid <= rs_branch_pred_valid[i];
+                        br_issue_pred_taken <= rs_branch_pred_taken[i];
                         rs_branch_valid[i] <= 1'b0;
                     end
                 end

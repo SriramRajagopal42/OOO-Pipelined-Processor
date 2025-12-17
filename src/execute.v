@@ -30,6 +30,9 @@ module execute #(
     input [`PHYS_REG_WIDTH-1:0] br_prd,
     input [`ROB_IDX_WIDTH-1:0] br_rob_tag,
     input [CTRL_WIDTH-1:0]  br_ctrl,
+    // Branch prediction info (from fetch via dispatch)
+    input                   br_pred_valid,      // Was there a BTB hit for this branch?
+    input                   br_pred_taken,      // What was predicted?
 
     // LSU Issue
     input                   lsu_valid,
@@ -70,6 +73,10 @@ module execute #(
     output reg [`XLEN-1:0]      br_out_result, // For JAL/JALR link
     output reg [`PHYS_REG_WIDTH-1:0] br_out_prd,
     output reg [`ROB_IDX_WIDTH-1:0] br_out_rob_tag,
+    // BTB update signals
+    output reg [`XLEN-1:0]      br_out_pc,          // Branch PC for BTB update
+    output reg                  br_out_taken,       // Actual taken/not-taken
+    output reg                  br_out_is_branch,   // Is this a branch (not jump)?
 
     // LSU Result
     output reg                  lsu_out_valid,
@@ -189,6 +196,17 @@ module execute #(
         endcase
     end
     
+    // Determine actual outcome for branches
+    wire actual_taken = br_ctrl[`C_JUMP] ? 1'b1 : (br_ctrl[`C_BRANCH] ? br_taken : 1'b0);
+    
+    // Misprediction detection:
+    // - If BTB hit (pred_valid): mispredict if prediction != actual
+    // - If BTB miss (no pred_valid): mispredict if branch is actually taken
+    //   (because we fetched PC+4 speculatively)
+    wire pred_mispredict = br_pred_valid ? 
+                           (br_pred_taken != actual_taken) :  // BTB hit: compare prediction
+                           actual_taken;                       // BTB miss: mispredict if taken
+    
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             br_out_valid <= 0;
@@ -197,6 +215,9 @@ module execute #(
             br_out_result <= 0;
             br_out_prd <= 0;
             br_out_rob_tag <= 0;
+            br_out_pc <= 0;
+            br_out_taken <= 0;
+            br_out_is_branch <= 0;
         end else if (flush) begin
             br_out_valid <= 0;
         end else begin
@@ -205,21 +226,24 @@ module execute #(
                 br_out_rob_tag <= br_rob_tag;
                 br_out_prd <= br_prd;
                 
-                // Calculate target
+                // Target address (for recovery and BTB update)
                 br_out_target <= br_target;
                 
-                // Calculate result (PC+4) for JAL/JALR
+                // BTB update info
+                br_out_pc <= br_pc;
+                br_out_taken <= actual_taken;
+                br_out_is_branch <= br_ctrl[`C_BRANCH] || br_ctrl[`C_JUMP];
+                
+                // Calculate result (PC+4) for JAL/JALR link register
                 if (br_ctrl[`C_JUMP]) begin
                     br_out_result <= br_pc + 4;
                 end else begin
                     br_out_result <= 0;
                 end
                 
-                // Misprediction Logic
-                if (br_ctrl[`C_JUMP]) begin
-                    br_out_mispredict <= 1'b1; // Always redirect for now
-                end else if (br_ctrl[`C_BRANCH]) begin
-                    br_out_mispredict <= br_taken;
+                // Misprediction detection with dynamic prediction
+                if (br_ctrl[`C_JUMP] || br_ctrl[`C_BRANCH]) begin
+                    br_out_mispredict <= pred_mispredict;
                 end else begin
                     br_out_mispredict <= 0;
                 end

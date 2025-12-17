@@ -43,6 +43,11 @@ module tb_recovery;
     wire br_out_mispredict = dut.br_out_mispredict;
     wire [31:0] br_out_target = dut.br_out_target;
     
+    // Branch predictor signals
+    wire bp_pred_valid = dut.bp_pred_valid;
+    wire bp_pred_taken = dut.bp_pred_taken;
+    wire bp_update_valid = dut.bp_update_valid;
+    
     // ============================================================
     // Test Counters and State
     // ============================================================
@@ -72,7 +77,7 @@ module tb_recovery;
     endtask
     
     // ============================================================
-    // Monitor: Track flushes and commits
+    // Monitor: Track flushes, commits, and predictions
     // ============================================================
     always @(posedge clk) begin
         if (!rst) begin
@@ -90,10 +95,16 @@ module tb_recovery;
                          commit_count, $time, commit_ard, commit_prd);
             end
             
-            // Track branch execution
+            // Track branch execution with prediction info
             if (br_out_valid) begin
                 $display("[BRANCH] Time=%0t | Mispredict=%0d Target=0x%08x", 
                          $time, br_out_mispredict, br_out_target);
+            end
+            
+            // Track BTB updates
+            if (bp_update_valid) begin
+                $display("[BTB_UPDATE] Time=%0t | PC=0x%08x Taken=%0d Target=0x%08x", 
+                         $time, dut.bp_update_pc, dut.bp_update_taken, dut.bp_update_target);
             end
         end
     end
@@ -335,13 +346,62 @@ module tb_recovery;
     endtask
     
     // ============================================================
+    // TEST 6: Branch Prediction Learning (Loop)
+    // ============================================================
+    // Program: A simple loop that executes multiple times
+    // The BTB should learn the branch pattern
+    //   0x00: addi x1, x0, 3      # x1 = 3 (loop counter)
+    //   0x04: addi x2, x0, 0      # x2 = 0
+    //   0x08: beq x1, x0, +12     # if x1==0, exit loop (to 0x14)
+    //   0x0C: addi x1, x1, -1     # x1--
+    //   0x10: beq x0, x0, -8      # unconditional branch back (to 0x08)
+    //   0x14: addi x3, x0, 99     # Loop exit
+    
+    task automatic test6_branch_prediction();
+        test_name = "TEST6_BP_LEARNING";
+        $display("\n========================================");
+        $display("[%s] Testing branch prediction learning (loop)", test_name);
+        $display("========================================\n");
+        
+        // Reset
+        rst = 1;
+        repeat (5) @(posedge clk);
+        
+        // Load program (simple loop)
+        dut.icache_inst.mem[0] = 32'h00300093;  // addi x1, x0, 3
+        dut.icache_inst.mem[1] = 32'h00000113;  // addi x2, x0, 0
+        dut.icache_inst.mem[2] = 32'h00008663;  // beq x1, x0, +12 (exit)
+        dut.icache_inst.mem[3] = 32'hfff08093;  // addi x1, x1, -1
+        dut.icache_inst.mem[4] = 32'hfe000ae3;  // beq x0, x0, -8 (loop back)
+        dut.icache_inst.mem[5] = 32'h06300193;  // addi x3, x0, 99 (exit target)
+        dut.icache_inst.mem[6] = 32'h00000013;  // nop
+        dut.icache_inst.mem[7] = 32'h00000013;  // nop
+        
+        // Reset counters
+        commit_count = 0;
+        flush_count = 0;
+        
+        // Release reset
+        rst = 0;
+        
+        // Wait for loop execution
+        repeat (300) @(posedge clk);
+        
+        // The loop should execute, and BTB should update
+        check_result("TEST6: Loop executed with some flushes", flush_count >= 1);
+        check_result("TEST6: Instructions committed from loop", commit_count >= 5);
+        
+        $display("[%s] Commits=%0d, Flushes=%0d\n", test_name, commit_count, flush_count);
+    endtask
+    
+    // ============================================================
     // Main Test Sequence
     // ============================================================
     initial begin
         $display("\n");
         $display("╔════════════════════════════════════════════════════════╗");
-        $display("║     RECOVERY LOGIC TESTBENCH                           ║");
-        $display("║     Testing branch/jump misprediction handling         ║");
+        $display("║     RECOVERY & BRANCH PREDICTION TESTBENCH             ║");
+        $display("║     Testing dynamic branch prediction (BTB + BHT)      ║");
         $display("╚════════════════════════════════════════════════════════╝");
         $display("\n");
         
@@ -355,6 +415,7 @@ module tb_recovery;
         test3_jalr();
         test4_sequential();
         test5_multiple_branches();
+        test6_branch_prediction();
         
         // Final report
         $display("\n");
