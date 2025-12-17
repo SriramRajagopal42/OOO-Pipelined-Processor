@@ -169,7 +169,13 @@ module execute #(
     
     reg br_taken;
     wire [2:0] br_type = br_ctrl[`C_BR_TYPE_H:`C_BR_TYPE_L];
-    wire [`XLEN-1:0] br_target; 
+    
+    // Branch/Jump target calculation
+    // For branches: PC + imm (B-type immediate)
+    // For JALR: rs1 + imm (I-type immediate), with LSB cleared
+    wire [`XLEN-1:0] br_target = br_ctrl[`C_JUMP] ? 
+                                 ((br_op1 + br_imm) & ~32'h1) :  // JALR: (rs1 + imm) & ~1
+                                 (br_pc + br_imm);               // Branch: PC + offset
     
     always @(*) begin
         case (br_type)

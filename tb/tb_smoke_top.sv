@@ -17,6 +17,10 @@ module tb_smoke_top;
     .dbg_commit_pc(dbg_commit_pc)
   );
 
+  // Recovery signal monitoring
+  wire flush_signal = dut.flush_signal;
+  wire [31:0] redirect_target = dut.redirect_target;
+
   // ----------------------------
   // Program init (matches your icache.mem[])
   // ----------------------------
@@ -44,9 +48,16 @@ module tb_smoke_top;
 
   int commit_count = 0;
   int wb_count     = 0;
+  int flush_count  = 0;
 
   always @(posedge clk) begin
     if (!rst) begin
+      // Monitor flush/recovery events
+      if (flush_signal) begin
+        flush_count++;
+        $display("[FLUSH] Misprediction recovery! Redirecting to PC=0x%08x", redirect_target);
+      end
+
       if (dut.fetch_out_valid && dut.fetch_out_ready) begin
         $display("[F] pc=%08x instr=%08x", dut.fetch_out_pc, dut.fetch_out_instr);
       end
@@ -78,7 +89,9 @@ module tb_smoke_top;
       end
 
       if (commit_count >= 1 && wb_count >= 1) begin
-        $display("\n[SMOKE] PASS: saw >=1 writeback and >=1 commit\n");
+        $display("\n[SMOKE] PASS: saw >=1 writeback and >=1 commit");
+        $display("[SMOKE] Stats: commits=%0d, writebacks=%0d, flushes=%0d\n", 
+                 commit_count, wb_count, flush_count);
         $finish;
       end
     end
@@ -88,6 +101,12 @@ module tb_smoke_top;
     repeat (300) @(posedge clk);
     $display("\n[SMOKE] TIMEOUT (no pass condition met)\n");
     $finish;
+  end
+
+  // VCD dump for waveforms
+  initial begin
+    $dumpfile("tb_smoke_top.vcd");
+    $dumpvars(0, tb_smoke_top);
   end
 
 endmodule

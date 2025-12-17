@@ -21,6 +21,7 @@ module dispatch #(
     input      [`PHYS_REG_WIDTH-1:0] in_prd,
     input      [`PHYS_REG_WIDTH-1:0] in_old_prd,
     input      [4:0]            in_ard,
+    input      [`ROB_IDX_WIDTH-1:0] in_rob_tag,  // ROB tag from rename (unused, dispatch allocates its own)
     input      [CTRL_WIDTH-1:0] in_ctrl,
     
     // Flush signal (from branch mispredict)
@@ -120,9 +121,10 @@ module dispatch #(
     wire rob_has_space = !rob_full;
 
     // ============================================================
-    // Busy Table
+    // Busy Table (with checkpoint for recovery)
     // ============================================================
     reg [`NUM_PHYS_REGS-1:0] phys_reg_busy;
+    reg [`NUM_PHYS_REGS-1:0] phys_reg_busy_checkpoint;
 
     // ============================================================
     // 3. RESERVATION STATIONS
@@ -301,6 +303,7 @@ module dispatch #(
             rob_count_checkpoint <= 0;
 
             phys_reg_busy <= 0;
+            phys_reg_busy_checkpoint <= 0;
 
             for (i = 0; i < `RS_ALU_SIZE; i = i + 1) begin
                 rs_alu_valid[i] <= 0;
@@ -330,19 +333,31 @@ module dispatch #(
         end else begin
 
             // --------------------------------------------------------
-            // Flush
+            // Flush (Misprediction Recovery)
             // --------------------------------------------------------
             if (flush) begin
                 pipe_buf_valid <= 0;
 
+                // Restore ROB state to checkpoint
                 rob_head <= rob_head_checkpoint;
                 rob_tail <= rob_tail_checkpoint;
                 rob_count <= rob_count_checkpoint;
+                
+                // Clear ROB entries that were allocated after checkpoint
+                for (i = 0; i < `ROB_SIZE; i = i + 1) begin
+                    rob_busy[i] <= 0;
+                    rob_complete[i] <= 0;
+                end
+                
+                // Restore busy table to checkpoint state
+                phys_reg_busy <= phys_reg_busy_checkpoint;
 
+                // Clear all reservation stations
                 for (i = 0; i < `RS_ALU_SIZE; i = i + 1) rs_alu_valid[i] <= 0;
                 for (i = 0; i < `RS_BRANCH_SIZE; i = i + 1) rs_branch_valid[i] <= 0;
                 for (i = 0; i < `RS_LSU_SIZE; i = i + 1) rs_lsu_valid[i] <= 0;
 
+                // Clear issue signals
                 alu_issue_valid <= 0;
                 br_issue_valid <= 0;
                 lsu_issue_valid <= 0;
@@ -461,10 +476,19 @@ module dispatch #(
                         rs_branch_rob_tag[slot_idx]   <= alloc_rob_tag;
                         rs_branch_ctrl[slot_idx]      <= pipe_buf_ctrl;
 
-                        // checkpoint after inserting the branch into ROB
+                        // Checkpoint after inserting the branch/jump into ROB
+                        // This captures the state BEFORE the branch completes
                         rob_head_checkpoint  <= rob_head;
                         rob_tail_checkpoint  <= (rob_tail + 1) % `ROB_SIZE;
                         rob_count_checkpoint <= rob_count + 1;
+                        
+                        // Checkpoint busy table state
+                        // Note: We checkpoint AFTER setting the dest reg busy
+                        if (pipe_buf_ctrl[`C_REGWRITE] && pipe_buf_prd != 0) begin
+                            phys_reg_busy_checkpoint <= phys_reg_busy | (1 << pipe_buf_prd);
+                        end else begin
+                            phys_reg_busy_checkpoint <= phys_reg_busy;
+                        end
                     end else if (is_lsu_op) begin
                         slot_idx = find_free_lsu_slot(1'b0);
                         rs_lsu_valid[slot_idx]     <= 1'b1;

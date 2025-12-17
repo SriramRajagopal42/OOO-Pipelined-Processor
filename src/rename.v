@@ -237,16 +237,30 @@ module rename #(
                 end
 
                 // ------------------------------------------------------------
-                // Take checkpoint on branch instruction
+                // Take checkpoint on branch OR jump instruction
+                // Since we use not-taken prediction, both branches and jumps
+                // can cause mispredictions and need recovery
                 // ------------------------------------------------------------
-                if (fire && in_ctrl[`C_BRANCH]) begin
+                if (fire && (in_ctrl[`C_BRANCH] || in_ctrl[`C_JUMP])) begin
                     for (i = 0; i < `NUM_ARCH_REGS; i = i + 1) begin
-                        chkpt_map_table[i] <= map_table[i];
+                        // Checkpoint the map table state AFTER this instruction's rename
+                        // (so the branch/jump's own mapping is included)
+                        if (needs_preg && (in_rd == i[4:0])) begin
+                            chkpt_map_table[i] <= new_prd;
+                        end else begin
+                            chkpt_map_table[i] <= map_table[i];
+                        end
                     end
-                    chkpt_head_ptr   <= head_ptr;
-                    chkpt_tail_ptr   <= tail_ptr;
-                    chkpt_free_count <= free_count;
-                    chkpt_rob_tag_counter <= rob_tag_counter;
+                    // Checkpoint freelist state AFTER allocation
+                    if (needs_preg) begin
+                        chkpt_head_ptr   <= inc_ptr(head_ptr);
+                        chkpt_free_count <= free_count - 1'b1;
+                    end else begin
+                        chkpt_head_ptr   <= head_ptr;
+                        chkpt_free_count <= free_count;
+                    end
+                    chkpt_tail_ptr <= tail_ptr;
+                    chkpt_rob_tag_counter <= rob_tag_counter + 1'b1;
                 end
             end
         end

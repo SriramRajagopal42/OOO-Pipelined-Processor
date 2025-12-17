@@ -12,6 +12,12 @@ module phase1_top #(
 );
 
     // ============================================================
+    // Forward declarations for recovery signals
+    // ============================================================
+    wire flush_signal;
+    wire [31:0] redirect_target;
+    
+    // ============================================================
     // 1. I-Cache & Fetch
     // ============================================================
     wire [ICACHE_ADDR_WIDTH-1:0] icache_addr;
@@ -33,6 +39,8 @@ module phase1_top #(
     ) fetch_inst (
         .clk(clk),
         .rst(rst),
+        .redirect_valid(flush_signal),      // Connect misprediction redirect
+        .redirect_pc(redirect_target),       // Connect correct target PC
         .icache_addr(icache_addr),
         .icache_instr(icache_instr),
         .out_valid(fetch_out_valid),
@@ -55,7 +63,7 @@ module phase1_top #(
     assign f2d_data = {fetch_out_pc, fetch_out_instr};
     
     pipeline_buffer #(.WIDTH(64)) f2d_buf (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .flush(flush_signal),
         .in_valid(f2d_valid), .in_ready(f2d_ready), .in_data(f2d_data),
         .out_valid(f2d_out_valid), .out_ready(f2d_out_ready), .out_data(f2d_out_data)
     );
@@ -93,7 +101,7 @@ module phase1_top #(
     assign dec_out_ready = d2r_ready;
     
     pipeline_buffer #(.WIDTH(D2R_WIDTH)) d2r_buf (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .flush(flush_signal),
         .in_valid(d2r_valid), .in_ready(d2r_ready), .in_data(d2r_data),
         .out_valid(d2r_out_valid), .out_ready(d2r_out_ready), .out_data(d2r_out_data)
     );
@@ -110,10 +118,8 @@ module phase1_top #(
     wire [`ROB_IDX_WIDTH-1:0] ren_out_rob_tag;
     wire [DEC_CTRL_WIDTH-1:0] ren_out_ctrl;
     
-    // Flush / Recovery signals (Placeholder)
-    wire flush_signal;
-    wire checkpoint_restore;
-    assign checkpoint_restore = flush_signal; // Simple mapping
+    // Checkpoint restore signal: restore rename state on misprediction
+    wire checkpoint_restore = flush_signal;
     
     // Commit Signals
     wire commit_valid;
@@ -259,7 +265,17 @@ module phase1_top #(
         .lsu_out_prd(lsu_out_prd), .lsu_out_rob_tag(lsu_out_rob)
     );
     
-    // Flush signal logic
+    // ============================================================
+    // Recovery Logic
+    // ============================================================
+    // Flush signal: triggered when branch/jump mispredicts
+    // With "not-taken" prediction, any taken branch or any jump is a mispredict
     assign flush_signal = br_out_valid && br_out_mispredict;
+    
+    // Redirect target: the correct branch/jump destination
+    assign redirect_target = br_out_target;
+    
+    // Debug: commit PC placeholder
+    assign dbg_commit_pc = 32'h0;
 
 endmodule

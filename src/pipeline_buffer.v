@@ -6,6 +6,7 @@ module pipeline_buffer #(
 )(
     input                     clk,
     input                     rst,
+    input                     flush,      // Flush signal for misprediction recovery
 
     // Producer side
     input                     in_valid,
@@ -30,11 +31,11 @@ module pipeline_buffer #(
     reg [ADDR_W-1:0] wr_ptr;
     reg [COUNT_W-1:0] count;
 
-    wire do_read  = out_ready && (count != 0);
-    wire do_write = in_valid && (count != DEPTH);
+    wire do_read  = out_ready && (count != 0) && !flush;
+    wire do_write = in_valid && (count != DEPTH) && !flush;
 
-    assign in_ready  = (count != DEPTH); // not full
-    assign out_valid = (count != 0);     // not empty
+    assign in_ready  = (count != DEPTH) && !flush; // not full and not flushing
+    assign out_valid = (count != 0) && !flush;     // not empty and not flushing
     assign out_data  = mem[rd_ptr];
 
     integer i;
@@ -45,6 +46,11 @@ module pipeline_buffer #(
             count  <= {COUNT_W{1'b0}};
             for (i = 0; i < DEPTH; i = i + 1)
                 mem[i] <= {WIDTH{1'b0}};
+        end else if (flush) begin
+            // On flush, clear the buffer (squash all in-flight instructions)
+            rd_ptr <= {ADDR_W{1'b0}};
+            wr_ptr <= {ADDR_W{1'b0}};
+            count  <= {COUNT_W{1'b0}};
         end else begin
             // Write
             if (do_write) begin

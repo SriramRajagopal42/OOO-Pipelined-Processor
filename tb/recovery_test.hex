@@ -1,0 +1,19 @@
+// Recovery Test Program
+// Tests branch taken scenario with recovery
+// 
+// 0x00: addi x1, x0, 5      - x1 = 5
+// 0x04: addi x2, x0, 3      - x2 = 3
+// 0x08: bne x1, x2, +8      - Branch to 0x10 (taken since 5 != 3)
+// 0x0C: addi x3, x0, 99     - SQUASHED (wrong path)
+// 0x10: addi x4, x0, 42     - Branch target (correct path)
+// 0x14-0x1C: nops
+
+00500093
+00300113
+00209463
+06300193
+02a00213
+00000013
+00000013
+00000013
+
