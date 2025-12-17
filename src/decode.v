@@ -40,9 +40,12 @@ module decode #(
     wire [4:0] rs2_idx = in_instr[24:20];
     wire [4:0] rd_idx  = in_instr[11:7];
 
-    assign out_rs1 = rs1_idx;
-    assign out_rs2 = rs2_idx;
-    assign out_rd  = rd_idx;
+    // We'll drive outputs from regs so we can zero unused fields cleanly
+    reg [4:0] rs1_reg, rs2_reg, rd_reg;
+
+    assign out_rs1 = rs1_reg;
+    assign out_rs2 = rs2_reg;
+    assign out_rd  = rd_reg;
 
     // ------------------------------
     // Control + immediates
@@ -63,10 +66,16 @@ module decode #(
         ctrl_reg = {CTRL_WIDTH{1'b0}};
         imm_reg  = {`XLEN{1'b0}};
 
+        // default register fields = extracted
+        rs1_reg = rs1_idx;
+        rs2_reg = rs2_idx;
+        rd_reg  = rd_idx;
+
         case (opcode)
 
             // ---------- R-type: only SRA, SUB, AND ----------
             `OPCODE_OP: begin
+                // Uses rs1, rs2, writes rd
                 // SRA
                 if (funct3==`F3_SRL_SRA && funct7==`F7_SUB_SRA) begin
                     ctrl_reg[`C_REGWRITE]   = 1'b1;
@@ -89,23 +98,25 @@ module decode #(
 
             // ---------- I-type ALU: ADDI, ORI, SLTIU ----------
             `OPCODE_OP_IMM: begin
+                imm_type = `IMM_I;
+
+                // Uses rs1, writes rd, NO rs2
+                rs2_reg = 5'd0;
+
                 // ADDI
                 if (funct3==`F3_ADD_SUB) begin
-                    imm_type                          = `IMM_I;
                     ctrl_reg[`C_REGWRITE]             = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
                     ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_ADD;
                 end
                 // ORI
                 if (funct3==`F3_OR) begin
-                    imm_type                          = `IMM_I;
                     ctrl_reg[`C_REGWRITE]             = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
                     ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_OR;
                 end
                 // SLTIU
                 if (funct3==`F3_SLTU) begin
-                    imm_type                          = `IMM_I;
                     ctrl_reg[`C_REGWRITE]             = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
                     ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_SLTU;
@@ -115,15 +126,26 @@ module decode #(
             // ---------- LUI ----------
             `OPCODE_LUI: begin
                 imm_type                      = `IMM_U;
+
+                // LUI does NOT use rs1/rs2, writes rd
+                rs1_reg = 5'd0;
+                rs2_reg = 5'd0;
+
                 ctrl_reg[`C_REGWRITE]         = 1'b1;
-                ctrl_reg[`C_LUI]              = 1'b1;
+                ctrl_reg[`C_ALUSRC_IMM]       = 1'b1;
+                ctrl_reg[`C_ALUOP_H:`C_ALUOP_L] = `ALU_COPY_B; // result = imm
+                ctrl_reg[`C_LUI]              = 1'b1;         // keep your flag if other modules use it
             end
 
             // ---------- LOAD ----------
             `OPCODE_LOAD: begin
+                imm_type = `IMM_I;
+
+                // Uses rs1(base), writes rd, NO rs2
+                rs2_reg = 5'd0;
+
                 // LBU
                 if (funct3==`F3_LBU) begin
-                    imm_type                          = `IMM_I;
                     ctrl_reg[`C_REGWRITE]             = 1'b1;
                     ctrl_reg[`C_MEMREAD]              = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
@@ -133,13 +155,12 @@ module decode #(
                 end
                 // LW
                 if (funct3==`F3_LW) begin
-                    imm_type                          = `IMM_I;
                     ctrl_reg[`C_REGWRITE]             = 1'b1;
                     ctrl_reg[`C_MEMREAD]              = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
                     ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_ADD;
                     ctrl_reg[`C_MSIZE_H:`C_MSIZE_L]   = `LS_SIZE_WORD;
-                    // LD_UNSIGNED stays 0 (default) for LW
+                    // LD_UNSIGNED stays 0 (default)
                 end
             end
 
@@ -147,6 +168,10 @@ module decode #(
             `OPCODE_STORE: begin
                 if (funct3==`F3_SH || funct3==`F3_SW) begin
                     imm_type                          = `IMM_S;
+
+                    // Uses rs1(base), rs2(store data), does NOT write rd
+                    rd_reg = 5'd0;
+
                     ctrl_reg[`C_MEMWRITE]             = 1'b1;
                     ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
                     ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_ADD;
@@ -158,10 +183,15 @@ module decode #(
             // ---------- BRANCH ----------
             `OPCODE_BRANCH: begin
                 imm_type                          = `IMM_B;
+
+                // Uses rs1, rs2, does NOT write rd
+                rd_reg = 5'd0;
+
                 ctrl_reg[`C_BRANCH]               = 1'b1;
-                // ALU can do rs1 - rs2 if you compare via zero/nonzero:
+                // You don't actually need ALU_SUB for compares since your branch unit compares directly,
+                // but keeping this doesn't hurt.
                 ctrl_reg[`C_ALUOP_H:`C_ALUOP_L]   = `ALU_SUB;
-                
+
                 case (funct3)
                     3'b000: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_EQ;
                     3'b001: ctrl_reg[`C_BR_TYPE_H:`C_BR_TYPE_L] = `BR_NE;
@@ -176,6 +206,10 @@ module decode #(
             // ---------- JALR ----------
             `OPCODE_JALR: begin
                 imm_type                          = `IMM_I;
+
+                // Uses rs1, writes rd, NO rs2
+                rs2_reg = 5'd0;
+
                 ctrl_reg[`C_JUMP]                 = 1'b1;
                 ctrl_reg[`C_REGWRITE]             = 1'b1;
                 ctrl_reg[`C_ALUSRC_IMM]           = 1'b1;
@@ -183,6 +217,9 @@ module decode #(
             end
 
             default: begin
+                // Keep defaults (no-op)
+                // A safe choice is: rd_reg=0 when we don't recognize the opcode,
+                // but I'll leave it as-is unless you want strict NOP behavior.
             end
         endcase
 
@@ -207,6 +244,12 @@ module decode #(
                                1'b0};
             default: imm_reg = {`XLEN{1'b0}};
         endcase
+
+        // Final safety: if not writing a register, force rd=0
+        // (Catches STORE/BRANCH plus any other non-regwrite op you add later.)
+        if (!ctrl_reg[`C_REGWRITE]) begin
+            rd_reg = 5'd0;
+        end
     end
 
 endmodule
